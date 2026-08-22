@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - Encryption Module
+PromptSafe - Encryption Module
 Provides AES-256 Fernet symmetric encryption and decryption for at-rest SQLite storage.
 """
 
@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Optional, Union
 from cryptography.fernet import Fernet, InvalidToken
 
-logger = logging.getLogger("prompt_guard.encryption")
+logger = logging.getLogger("promptsafe.encryption")
 
 # Default key file location within backend directory
 DEFAULT_KEY_PATH = Path(__file__).parent / ".encryption_key"

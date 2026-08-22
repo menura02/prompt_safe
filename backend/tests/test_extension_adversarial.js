@@ -1,5 +1,5 @@
 /**
- * GenAI Prompt Guard - Adversarial Stress-Testing Suite for Extension
+ * PromptSafe - Adversarial Stress-Testing Suite for Extension
  * 
  * Deeply challenges:
  * 1. Boundary and Adversarial Prompts (Unicode, XSS, 100KB payloads, Whitespace, Empty)
@@ -45,7 +45,7 @@ async function testAsync(name, fn) {
   }
 }
 
-console.log('=== Starting GenAI Prompt Guard Adversarial Extension Test Suite ===\n');
+console.log('=== Starting PromptSafe Adversarial Extension Test Suite ===\n');
 
 // Mock DOM Harness with Full Event Lifecycle Simulation
 function createAdvancedDOM(hostname = 'chatgpt.com') {

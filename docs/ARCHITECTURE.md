@@ -1,4 +1,4 @@
-# Project: GenAI Prompt Guard (Enterprise Shadow AI DLP PoC v2)
+# Project: PromptSafe (Enterprise Shadow AI DLP PoC v0.9.0)
 
 ## Architecture
 Browser-based Shadow AI DLP extension with local FastAPI detection backend and AES-256 encrypted SQLite audit logging.
@@ -65,7 +65,7 @@ Local Analysis Service (FastAPI @ localhost:8000)
 
 ## Code Layout
 ```
-c:\projects\GenAI_Prompt_Guard\
+promptsafe/
 ├── backend/
 │   ├── main.py
 │   ├── analyzer.py

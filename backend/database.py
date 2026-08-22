@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - SQLite Audit Store Module
+PromptSafe - SQLite Audit Store Module
 Manages incident persistence, field-level AES-256 encryption, queries, and analytics.
 """
 
@@ -13,9 +13,9 @@ from typing import Optional, Union, List, Dict, Any
 
 from encryption import encrypt_text, decrypt_text
 
-logger = logging.getLogger("prompt_guard.database")
+logger = logging.getLogger("promptsafe.database")
 
-DEFAULT_DB_PATH = Path(__file__).parent / "prompt_guard.db"
+DEFAULT_DB_PATH = Path(__file__).parent / "promptsafe.db"
 
 
 def get_db_path(db_path: Optional[Union[str, Path]] = None) -> Path:

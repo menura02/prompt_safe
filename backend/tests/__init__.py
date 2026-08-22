@@ -1,3 +1,3 @@
 """
-GenAI Prompt Guard - Test Package Initialization
+PromptSafe - Test Package Initialization
 """

@@ -1,5 +1,5 @@
 /**
- * GenAI Prompt Guard - Content Script (Manifest V3)
+ * PromptSafe - Content Script (Manifest V3)
  * Provides DOM interception (capture phase), multi-platform site adapters,
  * Shadow DOM warning modal injection, fail-closed security enforcement,
  * and user action workflows (Redact & Send, Justify & Send, Cancel).
@@ -389,7 +389,7 @@
               <div class="pgrd-header-icon">🛡️</div>
               <div class="pgrd-header-title-wrap">
                 <h2 id="pgrd-modal-title" class="pgrd-title">Güvenlik Uyarısı (DLP)</h2>
-                <div class="pgrd-subtitle">GenAI Prompt Guard Koruma Kalkanı</div>
+                <div class="pgrd-subtitle">PromptSafe Koruma Kalkanı</div>
               </div>
             </div>
             ${!isOffline ? `<span class="pgrd-risk-badge ${riskBadgeClass}">${escapeHtml(riskLevelText)}</span>` : ''}

@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - Empirical Adversarial Stress Test Suite
+PromptSafe - Empirical Adversarial Stress Test Suite
 Module: backend/tests/test_adversarial.py
 
 Rigorously tests:
@@ -37,7 +37,7 @@ from main import app
 def isolated_env(tmp_path, monkeypatch):
     """Provides isolated temporary environment for keys and database."""
     key_path = tmp_path / "adv_key.key"
-    db_path = tmp_path / "adv_prompt_guard.db"
+    db_path = tmp_path / "adv_promptsafe.db"
 
     monkeypatch.setenv("PROMPT_GUARD_KEY_PATH", str(key_path))
     monkeypatch.setenv("PROMPT_GUARD_DB_PATH", str(db_path))
@@ -359,7 +359,7 @@ class TestFastAPIEndpointResilience:
         assert res_dash.status_code == 200
         # Jinja2 autoescaping should escape '<' to '&lt;' or safely render inside DOM text nodes
         html = res_dash.text
-        assert "GenAI Prompt Guard" in html
+        assert "PromptSafe" in html
 
     def test_api_incidents_pagination_boundaries(self, isolated_env):
         """Test boundary limits on /api/incidents pagination parameters."""

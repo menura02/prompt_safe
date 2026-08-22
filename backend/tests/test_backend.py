@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - Backend Integration & Subsystem Tests
+PromptSafe - Backend Integration & Subsystem Tests
 Covers Encryption roundtrips, SQLite Audit Store with field-level encryption, and FastAPI REST endpoints.
 """
 
@@ -26,7 +26,7 @@ from main import app
 def temp_environment(tmp_path, monkeypatch):
     """Fixture providing isolated temporary key and database paths."""
     key_file = tmp_path / ".test_encryption_key"
-    db_file = tmp_path / "test_prompt_guard.db"
+    db_file = tmp_path / "test_promptsafe.db"
 
     monkeypatch.setenv("PROMPT_GUARD_KEY_PATH", str(key_file))
     monkeypatch.setenv("PROMPT_GUARD_DB_PATH", str(db_file))
@@ -240,7 +240,7 @@ class TestFastAPIServerEndpoints:
         assert res_dash.status_code == 200
         assert "text/html" in res_dash.headers["content-type"]
         html = res_dash.text
-        assert "GenAI Prompt Guard" in html
+        assert "PromptSafe" in html
         assert "chatgpt.com" in html
         assert "REDACTED" in html
 

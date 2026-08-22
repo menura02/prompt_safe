@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - Root Test Wrapper for Adversarial Stress Tests
+PromptSafe - Root Test Wrapper for Adversarial Stress Tests
 Delegates to / imports from backend.tests.test_adversarial.
 """
 import sys

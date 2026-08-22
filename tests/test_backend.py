@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - Root Test Wrapper for Backend Subsystem & Integration Tests
+PromptSafe - Root Test Wrapper for Backend Subsystem & Integration Tests
 Delegates to / imports from backend.tests.test_backend.
 """
 import sys

@@ -1,5 +1,5 @@
 /**
- * GenAI Prompt Guard - Service Worker & DLP Broker (Manifest V3)
+ * PromptSafe - Service Worker & DLP Broker (Manifest V3)
  * Provides centralized API communication, fail-closed fallback,
  * incident logging, and policy management.
  */

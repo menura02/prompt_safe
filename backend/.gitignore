@@ -6,7 +6,7 @@
 *.db
 *.db-wal
 *.db-shm
-prompt_guard.db
+promptsafe.db
 
 # Python & Testing artifacts
 __pycache__/

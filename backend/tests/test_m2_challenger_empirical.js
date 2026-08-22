@@ -1,5 +1,5 @@
 /**
- * GenAI Prompt Guard - Milestone 2 Empirical Challenger Stress Harness
+ * PromptSafe - Milestone 2 Empirical Challenger Stress Harness
  * 
  * Performs exhaustive adversarial verification of:
  * 1. Fail-Closed behavior under backend 500, network ECONNREFUSED, timeout/abort, corrupted JSON, missing worker.
@@ -44,7 +44,7 @@ async function runAsyncChallengerTest(name, fn) {
 const runTest = runChallengerTest;
 
 console.log('================================================================');
-console.log('   GenAI Prompt Guard - M2 Empirical Challenger Test Suite');
+console.log('   PromptSafe - M2 Empirical Challenger Test Suite');
 console.log('================================================================\n');
 
 // Load Source Files

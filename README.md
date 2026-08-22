@@ -1,4 +1,4 @@
-# 🛡️ GenAI Prompt Guard (Enterprise Shadow AI DLP PoC v2)
+# 🛡️ PromptSafe (Enterprise Shadow AI DLP PoC v0.9.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
@@ -6,7 +6,7 @@
 [![Chrome Extension: Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-informational.svg)](https://developer.chrome.com/docs/extensions/mv3/intro/)
 [![Security: AES--256--Fernet](https://img.shields.io/badge/Security-AES--256--Fernet-critical.svg)](#security-principles)
 
-**GenAI Prompt Guard** is an enterprise-grade Proof-of-Concept (PoC) Data Loss Prevention (DLP) system designed to detect, intercept, sanitize, and audit sensitive data before it leaks into Shadow AI web interfaces (such as **ChatGPT**, **Claude**, and **Gemini**).
+**PromptSafe** is an enterprise-grade Proof-of-Concept (PoC) Data Loss Prevention (DLP) system designed to detect, intercept, sanitize, and audit sensitive data before it leaks into Shadow AI web interfaces (such as **ChatGPT**, **Claude**, and **Gemini**).
 
 The solution couples a lightweight **Google Chrome Extension (Manifest V3)** with a high-performance **Python FastAPI Backend**, **DLP Detection Engine**, and an **AES-256 encrypted SQLite Audit Store & Incident Dashboard**.
 
@@ -34,39 +34,85 @@ The solution couples a lightweight **Google Chrome Extension (Manifest V3)** wit
 
 ## 🏛️ Architecture Overview
 
+```mermaid
+graph TB
+    subgraph "Browser Layer — Chrome Extension Manifest V3"
+        CS["content.js<br/>DOM Hooking + UI Injection"]
+        BG["background.js<br/>Service Worker — Broker"]
+        CS -- "chrome.runtime.sendMessage()" --> BG
+        BG -- "response callback" --> CS
+    end
+
+    subgraph "Local Analysis Service — localhost:8000"
+        API["main.py<br/>FastAPI Router"]
+        AN["analyzer.py<br/>DLP Detection Engine"]
+        DB["database.py<br/>SQLite Audit Store"]
+        ENC["encryption.py<br/>AES-256 Fernet"]
+        DASH["dashboard.html<br/>Jinja2 Template"]
+        API --> AN
+        API --> DB
+        DB --> ENC
+        API --> DASH
+    end
+
+    BG -- "POST /api/analyze" --> API
+    BG -- "POST /api/log" --> API
+    BG -- "GET /api/health" --> API
+    BG -- "GET /api/policies" --> API
+    BG -. "GET /dashboard" .-> API
+
+    style CS fill:#e8f4fd,stroke:#2196F3
+    style BG fill:#e8f4fd,stroke:#2196F3
+    style API fill:#fff3e0,stroke:#FF9800
+    style AN fill:#fff3e0,stroke:#FF9800
+    style DB fill:#fff3e0,stroke:#FF9800
+    style ENC fill:#fce4ec,stroke:#E91E63
+    style DASH fill:#e8f5e9,stroke:#4CAF50
 ```
-+---------------------------------------------------------------------------------------+
-|                                    BROWSER LAYER                                      |
-|                                                                                       |
-|  [ ChatGPT / Claude / Gemini Web Page ]                                               |
-|         │                                                                             |
-|         ▼ (DOM Capture Phase: Enter / Click)                                          |
-|  [ content.js (Site Adapters, DOM Hooking, Shadow DOM Modal UI) ]                     |
-|         │                                                                             |
-|         ▼ chrome.runtime.sendMessage()                                                |
-|  [ background.js (Manifest V3 Service Worker - Broker Pattern & Fail-Closed Gate) ]  |
-+---------│-----------------------------------------------------------------------------+
-          │  REST API Calls (http://localhost:8000)
-          ▼
-+---------------------------------------------------------------------------------------+
-|                           LOCAL ANALYSIS SERVICE (FastAPI)                            |
-|                                                                                       |
-|  [ main.py (FastAPI Application & REST Routing) ]                                     |
-|         │                                                                             |
-|         ├──► [ analyzer.py (DLP Detection Engine) ]                                   |
-|         │        ├── TCKNDetector (Mod10 / Mod11 checksum)                            |
-|         │        ├── CreditCardDetector (Luhn + Context scoring)                      |
-|         │        ├── APIKeyDetector (OpenAI, AWS, GitHub, Google)                     |
-|         │        └── RedactionEngine ([GİZLİ_TCKN], [GİZLİ_KART], [GİZLİ_ANAHTAR])    |
-|         │                                                                             |
-|         ├──► [ database.py (SQLite Audit Logging Store) ]                             |
-|         │        └── Encrypted Incidents Table (original_prompt, justification)       |
-|         │                                                                             |
-|         ├──► [ encryption.py (AES-256 Fernet Cryptographic Module) ]                  |
-|         │        └── Auto-generated / persisted .encryption_key (0600 permissions)   |
-|         │                                                                             |
-|         └──► [ templates/dashboard.html (Jinja2 Incident Response Console) ]          |
-+---------------------------------------------------------------------------------------+
+
+### End-to-End Flow
+
+```mermaid
+sequenceDiagram
+    participant U as User
+    participant CS as content.js
+    participant BG as background.js
+    participant API as FastAPI
+    participant DB as SQLite + AES-256
+
+    U->>CS: Writes prompt + Enter/Click
+    CS->>CS: Captured at event capture phase<br/>stopImmediatePropagation()
+    CS->>BG: chrome.runtime.sendMessage({prompt, site})
+    BG->>API: POST /api/analyze {prompt, site}
+    API->>API: Regex + TCKN Algo + Luhn + Context Scoring
+    
+    alt No Violation
+        API-->>BG: {blocked: false}
+        BG-->>CS: {action: "ALLOW"}
+        CS->>CS: Simulate original submission
+    else Violation Detected
+        API-->>BG: {blocked: true, violations: [...], redacted_prompt: "..."}
+        BG-->>CS: {action: "BLOCK", violations, redacted_prompt}
+        CS->>CS: Show Security Warning Modal
+        
+        alt Redact & Send
+            U->>CS: Clicks "Maskele ve Gönder"
+            CS->>BG: Log → REDACTED
+            CS->>CS: Write redacted text to textarea
+            CS->>CS: Simulate submission
+        else Justify & Send
+            U->>CS: Writes justification + clicks "Gerekçe ile Gönder"
+            CS->>BG: Log → JUSTIFIED + justification text
+            CS->>CS: Simulate original submission
+        else Cancel
+            U->>CS: Clicks "İptal"
+            CS->>BG: Log → CANCELLED
+            CS->>CS: Close modal, do nothing
+        end
+        
+        BG->>API: POST /api/log {incident_data}
+        API->>DB: Encrypt and save with AES-256
+    end
 ```
 
 ---
@@ -97,15 +143,13 @@ The solution couples a lightweight **Google Chrome Extension (Manifest V3)** wit
 ## 📁 Project Directory Structure
 
 ```
-c:\projects\GenAI_Prompt_Guard\
+promptsafe/
 ├── backend/
 │   ├── analyzer.py                 # DLP Detection Engine (TCKN, Credit Cards, API Keys, Redaction)
 │   ├── database.py                 # SQLite Audit Logging store with AES-256 field encryption
 │   ├── encryption.py               # AES-256 Fernet cryptography provider
 │   ├── main.py                     # FastAPI web application, REST endpoints, CORS & Dashboard
 │   ├── requirements.txt            # Python dependencies (FastAPI, Uvicorn, Cryptography, Jinja2, Pytest)
-│   ├── prompt_guard.db             # Local SQLite database (created on first run)
-│   ├── .encryption_key             # Secret AES-256 key file (auto-generated, gitignored)
 │   ├── templates/
 │   │   └── dashboard.html          # Incident Response & Audit Web Console (Jinja2)
 │   └── tests/
@@ -119,14 +163,13 @@ c:\projects\GenAI_Prompt_Guard\
 │   ├── background.js               # Service Worker Broker & Fail-Closed gatekeeper
 │   ├── content.js                  # DOM capture interceptor & Shadow DOM UI injection
 │   └── styles.css                  # Scoped modal styles (pgrd- namespace)
-├── tests/                          # Root test suite package (Pytest compatibility wrappers)
-│   ├── __init__.py
-│   ├── test_analyzer.py
-│   ├── test_backend.py
-│   └── test_adversarial.py
-├── PROJECT.md                      # Architecture inventory, interface contracts & status
-├── implementation_plan.md          # Technical specification & design document
-└── README.md                       # Complete project documentation & user guide
+├── docs/
+│   ├── ARCHITECTURE.md             # Interface contracts, feature inventory & milestones
+│   └── design/
+│       └── implementation_plan.md  # Original technical specification & design document
+├── .gitignore                      # Git ignore rules
+├── LICENSE                         # MIT License
+└── README.md                       # Project documentation & user guide
 ```
 
 ---
@@ -142,9 +185,10 @@ c:\projects\GenAI_Prompt_Guard\
 
 ### 1. Backend Service Setup
 
-1. Open your terminal / command prompt and navigate to the project directory:
+1. Clone the repository and navigate to the project directory:
    ```bash
-   cd c:\projects\GenAI_Prompt_Guard
+   git clone https://github.com/your-username/promptsafe.git
+   cd promptsafe
    ```
 
 2. Create a Python Virtual Environment:
@@ -199,8 +243,8 @@ c:\projects\GenAI_Prompt_Guard\
    ```
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
-5. In the folder picker dialog, select the `extension/` directory inside `c:\projects\GenAI_Prompt_Guard\extension`.
-6. You will see **"GenAI Prompt Guard"** appear in your active extensions list with version `1.0.0`.
+5. In the folder picker dialog, select the `extension/` directory from the project root.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.9.0`.
 
 ---
 
@@ -253,9 +297,9 @@ API erişimi için şu anahtarı kullan: sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxx
 
 ## ⚡ User Action & Interception Workflows
 
-When the prompt above is submitted (via <kbd>Enter</kbd> or clicking the **Send** button), GenAI Prompt Guard intercepts the event and displays the **Security Warning Modal (Güvenlik Uyarısı)**:
+When the prompt above is submitted (via <kbd>Enter</kbd> or clicking the **Send** button), PromptSafe intercepts the event and displays the **Security Warning Modal (Güvenlik Uyarısı)**:
 
-![Prompt Guard Security Modal](https://img.shields.io/badge/UI-Shadow%20DOM%20Modal-red)
+![PromptSafe Security Modal](https://img.shields.io/badge/UI-Shadow%20DOM%20Modal-red)
 
 The user is presented with the detected violation summary and three action choices:
 

@@ -1,0 +1,30 @@
+# PromptSafe — .gitignore
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Virtual Environment
+venv/
+backend/venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# PromptSafe Runtime Files
+backend/promptsafe.db
+backend/.encryption_key
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Agent artifacts (development only)
+.agents/

@@ -1,5 +1,5 @@
 /**
- * GenAI Prompt Guard - Comprehensive Extension Adversarial Test Suite
+ * PromptSafe - Comprehensive Extension Adversarial Test Suite
  * Validates Manifest V3 compliance, Service Worker Broker, Content Script DOM capture,
  * Site Adapters (ChatGPT, Claude, Gemini, Fallback), Fail-Closed logic, XSS escaping,
  * and User Action Workflows (Redact & Send, Justify & Send, Cancel).
@@ -35,7 +35,7 @@ async function runAsyncTest(name, fn) {
   }
 }
 
-console.log('=== Starting GenAI Prompt Guard Extension Test Suite ===\n');
+console.log('=== Starting PromptSafe Extension Test Suite ===\n');
 
 // 1. MANIFEST V3 & FILE INTEGRITY TESTS
 console.log('--- 1. Manifest V3 & File Integrity Tests ---');
@@ -50,7 +50,7 @@ runTest('manifest.json exists and is valid JSON', () => {
   const raw = fs.readFileSync(manifestPath, 'utf8');
   const manifest = JSON.parse(raw);
   assert.strictEqual(manifest.manifest_version, 3, 'Must be Manifest V3');
-  assert.strictEqual(manifest.name, 'GenAI Prompt Guard');
+  assert.strictEqual(manifest.name, 'PromptSafe');
   assert.ok(manifest.permissions.includes('storage'), 'Requires storage permission');
   assert.strictEqual(manifest.background.service_worker, 'background.js', 'Service worker defined');
   assert.ok(manifest.content_scripts.length > 0, 'Content scripts defined');

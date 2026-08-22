@@ -1,3 +1,3 @@
 """
-GenAI Prompt Guard - Root Test Suite Package
+PromptSafe - Root Test Suite Package
 """

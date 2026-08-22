@@ -1,9 +1,9 @@
-# GenAI Prompt Guard — Enterprise PoC Implementation Plan (v2)
+# PromptSafe — Enterprise PoC Implementation Plan (v0.9.0)
 
 Tarayıcı tabanlı "Gölge Yapay Zeka" (Shadow AI) kullanımını denetleyen ve veri sızıntısını önleyen, kurumsal düzeyde bir Proof of Concept prototipi.
 
 > [!NOTE]
-> **v2 Güncellemeleri:** AES-256 şifreleme, test verileri ve minimal dashboard eklendi. Tüm açık sorular çözüldü.
+> **v0.9.0 Güncellemeleri:** AES-256 şifreleme, test verileri ve minimal dashboard eklendi. Tüm açık sorular çözüldü.
 
 ---
 
@@ -107,7 +107,7 @@ sequenceDiagram
 ## 3. Dosya ve Klasör Yapısı
 
 ```
-genai-prompt-guard/
+promptsafe/
 ├── extension/                        # Chrome Extension (Manifest V3)
 │   ├── manifest.json                 # Eklenti yapılandırması ve izinler
 │   ├── content.js                    # DOM hooking, event interception, UI injection
@@ -145,7 +145,7 @@ Manifest V3 standartlarına uygun yapılandırma dosyası.
 ```json
 {
   "manifest_version": 3,
-  "name": "GenAI Prompt Guard",
+  "name": "PromptSafe",
   "version": "1.0.0",
   "description": "Shadow AI kullanımını denetleyen DLP eklentisi",
   "permissions": ["activeTab", "storage"],

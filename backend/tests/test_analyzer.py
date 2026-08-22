@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - DLP Detection Engine Unit Tests
+PromptSafe - DLP Detection Engine Unit Tests
 Covers all 12 core scenarios from implementation_plan.md §4.2 and edge cases.
 """
 

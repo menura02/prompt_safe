@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - E2E Live Integration and Pytest Verification Suite
+PromptSafe - E2E Live Integration and Pytest Verification Suite
 Runs full verification across all subsystems, endpoints, and test suites.
 """
 
@@ -128,7 +128,7 @@ def test_endpoints_live():
     assert res.status_code == 200
     assert "text/html" in res.headers["content-type"]
     html = res.text
-    assert "GenAI Prompt Guard" in html
+    assert "PromptSafe" in html
     assert "chatgpt.com" in html
     assert "claude.ai" in html
     print("  [PASS] GET /dashboard -> 200 OK (Rendered Jinja2 HTML with audit incidents)")

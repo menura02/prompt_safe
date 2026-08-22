@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - Root Test Wrapper for Analyzer Unit Tests
+PromptSafe - Root Test Wrapper for Analyzer Unit Tests
 Delegates to / imports from backend.tests.test_analyzer.
 """
 import sys

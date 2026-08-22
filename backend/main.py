@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - Main FastAPI Service
+PromptSafe - Main FastAPI Service
 Provides REST API endpoints, CORS handling, Pydantic data schemas,
 DLP analyzer orchestration, SQLite audit logging, and Jinja2 incident dashboard.
 """
@@ -25,7 +25,7 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s"
 )
-logger = logging.getLogger("prompt_guard.api")
+logger = logging.getLogger("promptsafe.api")
 
 # Directory setup for Jinja2 templates
 BASE_DIR = Path(__file__).resolve().parent
@@ -42,7 +42,7 @@ async def lifespan(app: FastAPI):
     Application startup and shutdown lifespan handler.
     Initializes encryption keys and SQLite audit table before serving requests.
     """
-    logger.info("Initializing GenAI Prompt Guard subsystems...")
+    logger.info("Initializing PromptSafe subsystems...")
     try:
         encryption.get_or_create_key()
         database.init_db()
@@ -53,14 +53,14 @@ async def lifespan(app: FastAPI):
 
     yield
 
-    logger.info("GenAI Prompt Guard service shutdown complete.")
+    logger.info("PromptSafe service shutdown complete.")
 
 
 # -----------------------------------------------------------------------------
 # FastAPI App & Middleware
 # -----------------------------------------------------------------------------
 app = FastAPI(
-    title="GenAI Prompt Guard API",
+    title="PromptSafe API",
     description="Enterprise Shadow AI DLP Detection, Audit & Incident Response Backend",
     version="1.0.0",
     lifespan=lifespan,
@@ -267,7 +267,7 @@ async def serve_dashboard(request: Request):
             content=f"""
             <!DOCTYPE html>
             <html>
-            <head><title>Dashboard Error - GenAI Prompt Guard</title></head>
+            <head><title>Dashboard Error - PromptSafe</title></head>
             <body style="font-family:sans-serif;padding:40px;background:#f8fafc;color:#1e293b;">
                 <h1 style="color:#dc2626;">⚠️ Dashboard Service Error</h1>
                 <p>Failed to load incident audit dashboard: <code>{str(e)}</code></p>

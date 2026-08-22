@@ -1,5 +1,5 @@
 """
-GenAI Prompt Guard - DLP Detection Engine
+PromptSafe - DLP Detection Engine
 Module: backend/analyzer.py
 
 Detects Turkish National ID Numbers (TCKN), Payment Cards (with Luhn validation & context proximity scoring),
