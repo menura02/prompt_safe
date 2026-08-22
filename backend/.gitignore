@@ -1,0 +1,17 @@
+# Security & Key Material
+.encryption_key
+*.key
+
+# SQLite Database files
+*.db
+*.db-wal
+*.db-shm
+prompt_guard.db
+
+# Python & Testing artifacts
+__pycache__/
+*.pyc
+*.pyo
+venv/
+.env
+.pytest_cache/
