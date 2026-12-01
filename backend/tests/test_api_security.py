@@ -181,23 +181,24 @@ class TestNoRawPromptStorage:
             assert b"10000000146" not in raw
             assert self.TCKN_PROMPT.encode() not in raw
 
-    def test_hash_stored_and_redacted_encrypted(self, client, tmp_path):
+    def test_no_hash_and_redacted_encrypted(self, client, tmp_path):
         import hashlib, sqlite3
         self._post_legacy_log(client)
         rec = database.get_incidents()[0]
-        assert rec["prompt_sha256"] == hashlib.sha256(self.TCKN_PROMPT.encode()).hexdigest()
+        assert "prompt_sha256" not in rec and "original_prompt" not in rec
         assert rec["redacted_prompt"] == "Musteri TCKN [GİZLİ_TCKN] bilgisi"
-        assert "original_prompt" not in rec
         conn = sqlite3.connect(str(tmp_path / "t.db"))
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(incidents)")]
         raw = conn.execute("SELECT redacted_prompt FROM incidents").fetchone()[0]
         conn.close()
+        assert "prompt_sha256" not in cols
         assert "GİZLİ_TCKN" not in raw
+        digest = hashlib.sha256(self.TCKN_PROMPT.encode()).hexdigest()
+        for f in tmp_path.glob("t.db*"):
+            assert digest.encode() not in f.read_bytes()
         assert self.TCKN_PROMPT not in client.get("/api/incidents").text
         assert self.TCKN_PROMPT not in client.get("/dashboard").text
-
-    def test_no_prompt_means_null_hash(self, client):
-        assert client.post("/api/log", json=valid_log()).status_code == 200
-        assert database.get_incidents()[0]["prompt_sha256"] is None
+        assert "prompt_sha256" not in client.get("/dashboard").text
 
     def test_legacy_db_is_migrated(self, tmp_path):
         import sqlite3
@@ -205,17 +206,19 @@ class TestNoRawPromptStorage:
         conn = sqlite3.connect(str(db))
         conn.execute("""CREATE TABLE incidents (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL,
             site TEXT NOT NULL, original_prompt TEXT, violations TEXT, risk_score REAL NOT NULL,
-            action TEXT NOT NULL, justification TEXT, redacted_prompt TEXT)""")
-        conn.execute("INSERT INTO incidents (timestamp, site, original_prompt, risk_score, action) "
-                     "VALUES ('2026-01-01', 'a.com', 'OLD-CIPHERTEXT-MARKER', 0.5, 'BLOCKED')")
+            action TEXT NOT NULL, justification TEXT, redacted_prompt TEXT, prompt_sha256 TEXT)""")
+        conn.execute("INSERT INTO incidents (timestamp, site, original_prompt, risk_score, action, prompt_sha256) "
+                     "VALUES ('2026-01-01', 'a.com', 'OLD-CIPHERTEXT-MARKER', 0.5, 'BLOCKED', 'OLD-HASH-MARKER')")
         conn.commit()
         conn.close()
         database.init_db(db)
         conn = sqlite3.connect(str(db))
-        assert "original_prompt" not in [r[1] for r in conn.execute("PRAGMA table_info(incidents)")]
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(incidents)")]
+        assert "original_prompt" not in cols and "prompt_sha256" not in cols
         assert conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0] == 1
         conn.close()
-        assert b"OLD-CIPHERTEXT-MARKER" not in db.read_bytes()
+        raw = db.read_bytes()
+        assert b"OLD-CIPHERTEXT-MARKER" not in raw and b"OLD-HASH-MARKER" not in raw
 
 
 class TestKeyFile:

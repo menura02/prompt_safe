@@ -4,7 +4,6 @@ Provides REST API endpoints, request guards (Host allowlist + client header), Py
 DLP analyzer orchestration, SQLite audit logging, and Jinja2 incident dashboard.
 """
 
-import hashlib
 import logging
 import os
 from datetime import datetime
@@ -132,7 +131,7 @@ async def validation_error_handler(request: Request, exc: RequestValidationError
 
 
 class ViolationItem(BaseModel):
-    type: Text(64) = Field(..., description="Violation category: TCKN, CREDIT_CARD, API_KEY")
+    type: Text(64) = Field(..., description="Violation category: TCKN, CREDIT_CARD, API_KEY, IBAN, JWT, PRIVATE_KEY")
     value_masked: Text(255) = Field(..., description="Masked snippet preview")
     confidence: Text(16) = Field(default="HIGH", description="Confidence level: HIGH, MEDIUM, LOW")
     context_keywords: List[Text(100)] = Field(default_factory=list, max_length=50, description="Matched contextual keyword triggers")
@@ -152,12 +151,10 @@ class AnalyzeResponse(BaseModel):
 
 
 class IncidentLogRequest(BaseModel):
-    # Older extension builds still send original_prompt: it is accepted only so the server can
-    # hash it (SHA-256) and is never stored. Any other unknown field is ignored.
+    # Unknown fields (e.g. original_prompt from older extension builds) are silently dropped.
     model_config = {"extra": "ignore"}
 
     site: Text(255) = Field(..., description="Target site domain")
-    original_prompt: Optional[Text(100_000)] = Field(default=None, description="Deprecated: hashed, never stored")
     violations: List[ViolationItem] = Field(default_factory=list, max_length=100, description="Violation metadata array")
     risk_score: float = Field(default=0.0, ge=0.0, le=1.0, description="Calculated risk score")
     action: Literal["BLOCKED", "REDACTED", "JUSTIFIED", "CANCELLED"] = Field(..., description="Action taken")
@@ -241,7 +238,41 @@ async def get_policies():
             type="PATTERN_MATCHING",
             severity="CRITICAL",
             action="BLOCK",
-            description="OpenAI (sk-/sk-proj), AWS Access Key ID (AKIA), GitHub (ghp_ vb.) ve Google (AIza) API anahtarı tespiti."
+            description=("AWS (AKIA/ASIA, bağlamlı aws_secret_access_key), OpenAI (sk-proj/sk-svcacct/sk-admin), "
+                         "Anthropic (sk-ant-), GitHub (ghp_/gho_/ghu_/ghs_/ghr_/github_pat_), Google (AIza), "
+                         "Slack (xox*) ve Stripe (sk_live_/rk_live_) API anahtarı tespiti.")
+        ),
+        PolicyRule(
+            id="IBAN_RULE",
+            name="IBAN Koruması",
+            type="ALGORITHMIC_CHECKSUM",
+            severity="HIGH",
+            action="BLOCK",
+            description="TR IBAN tespiti ve mod-97 doğrulaması."
+        ),
+        PolicyRule(
+            id="JWT_RULE",
+            name="JWT Token Koruması",
+            type="PATTERN_MATCHING",
+            severity="HIGH",
+            action="BLOCK",
+            description="Üç parçalı (header.payload.signature) JSON Web Token tespiti."
+        ),
+        PolicyRule(
+            id="PRIVATE_KEY_RULE",
+            name="Özel Anahtar (PEM) Koruması",
+            type="PATTERN_MATCHING",
+            severity="CRITICAL",
+            action="BLOCK",
+            description="PEM biçimli özel anahtar bloklarının (BEGIN ... PRIVATE KEY) tespiti."
+        ),
+        PolicyRule(
+            id="UNICODE_NORMALIZATION",
+            name="Unicode Normalizasyonu",
+            type="PREPROCESSING",
+            severity="INFO",
+            action="NORMALIZE",
+            description="Tam genişlik rakamlar ve sıfır genişlikli karakterler analizden önce normalize edilir (kaçınma önleme)."
         ),
     ]
     return PoliciesResponse(rules=rules, fail_closed=True)
@@ -250,7 +281,8 @@ async def get_policies():
 @app.post("/api/analyze", response_model=AnalyzeResponse, tags=["DLP Analysis"])
 async def analyze_prompt_endpoint(payload: AnalyzeRequest):
     """
-    Analyzes prompt text for sensitive data (TCKN, Credit Cards, API Keys).
+    Analyzes prompt text for sensitive data (TCKN, credit cards, API keys, IBAN, JWT, PEM private keys),
+    after Unicode normalization (full-width digits, zero-width characters).
     Returns violation list, risk score, and redacted prompt.
     """
     try:
@@ -271,16 +303,11 @@ async def log_incident_endpoint(payload: IncidentLogRequest):
     """
     Persists incident audit log with Fernet field-level encryption for sensitive fields.
     The server records its own timestamp; the client's one is only validated.
-    The raw prompt is not stored: if the client sends it, only its SHA-256 is kept.
+    The raw prompt is never stored (nor hashed); an original_prompt field is ignored.
     """
     try:
-        prompt_sha256 = (
-            hashlib.sha256(payload.original_prompt.encode("utf-8")).hexdigest()
-            if payload.original_prompt else None
-        )
         incident_id = database.log_incident(
             site=payload.site,
-            prompt_sha256=prompt_sha256,
             violations=[v.model_dump(exclude={"context_keywords"}) for v in payload.violations],
             risk_score=payload.risk_score,
             action=payload.action,

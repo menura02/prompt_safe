@@ -5,7 +5,7 @@ Provides Fernet (AES-128-CBC + HMAC-SHA256) symmetric encryption and decryption 
 
 import os
 import logging
-import threading
+import time
 from pathlib import Path
 from typing import Optional, Union
 from cryptography.fernet import Fernet, InvalidToken
@@ -17,8 +17,6 @@ DEFAULT_KEY_PATH = Path(__file__).parent / ".encryption_key"
 
 _cached_fernet: Optional[Fernet] = None
 _cached_key_path: Optional[Path] = None
-# Serializes key creation: without it, concurrent first requests could read a half-written key file.
-_key_lock = threading.Lock()
 
 
 def get_or_create_key(key_path: Optional[Union[str, Path]] = None) -> bytes:
@@ -27,40 +25,41 @@ def get_or_create_key(key_path: Optional[Union[str, Path]] = None) -> bytes:
     Returns the 32-byte URL-safe base64-encoded key.
     """
     path = Path(key_path) if key_path else Path(os.getenv("PROMPTSAFE_KEY_FILE", DEFAULT_KEY_PATH))
-    with _key_lock:
-        return _load_or_create(path)
+    return _load_or_create(path)
+
+
+def _read_key(path: Path) -> bytes:
+    key = path.read_bytes().strip()
+    Fernet(key)  # validates length (44 base64 chars = 32 raw bytes) and encoding; ValueError if bad
+    return key
 
 
 def _load_or_create(path: Path) -> bytes:
-    if path.is_file():
-        key = path.read_bytes().strip()
-        try:
-            Fernet(key)  # validates length (44 base64 chars = 32 raw bytes) and encoding
-        except ValueError as e:
-            # Never regenerate silently: a new key would make every stored log unreadable.
-            raise RuntimeError(f"Encryption key file {path} is corrupt; refusing to start. "
-                               f"Restore it from backup (do not delete it unless old logs are disposable).") from e
+    # Creation uses O_CREAT|O_EXCL with mode 0600: exactly one thread/process wins the race and
+    # the file never exists with looser permissions, so no lock is needed. Losers (and later
+    # starts) read the file; it may still be half-written by the winner, hence the retry.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = Fernet.generate_key()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "wb") as f:
+            f.write(key)
+        logger.info(f"Generated new Fernet encryption key at {path}")
         return key
 
-    # Generate new key
-    key = Fernet.generate_key()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # Write to a temp file and rename, so a reader never sees a partially written key.
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_bytes(key)
-        os.replace(tmp, path)
-        # Attempt to restrict file permissions on POSIX systems (chmod 600)
+    for attempt in range(10):
         try:
-            os.chmod(path, 0o600)
-        except (AttributeError, PermissionError, OSError):
-            pass
-        logger.info(f"Generated new Fernet encryption key at {path}")
-    except Exception as e:
-        logger.error(f"Failed to persist encryption key to {path}: {e}")
-        raise
-
-    return key
+            return _read_key(path)
+        except ValueError as e:
+            if attempt == 9:
+                # Never regenerate silently: a new key would make every stored log unreadable.
+                raise RuntimeError(f"Encryption key file {path} is corrupt; refusing to start. "
+                                   f"Restore it from backup (do not delete it unless old logs are disposable).") from e
+            time.sleep(0.05)  # possibly still being written by another process
 
 
 def get_fernet(key_path: Optional[Union[str, Path]] = None) -> Fernet:

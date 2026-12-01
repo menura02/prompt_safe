@@ -874,10 +874,6 @@
                 <button class="modal-close" onclick="closeModal()">&times;</button>
             </div>
             <div class="modal-body">
-                <div class="modal-section">
-                    <div class="modal-section-title">Prompt SHA-256 (original is not stored)</div>
-                    <pre class="modal-code-block" id="modalPromptHash"></pre>
-                </div>
                 <div class="modal-section" id="modalRedactedSection">
                     <div class="modal-section-title">Redacted Prompt</div>
                     <pre class="modal-code-block" id="modalRedactedPrompt"></pre>
@@ -937,7 +933,6 @@
 
         function openModal(incident) {
             document.getElementById('modalTitle').innerText = `Incident #${incident.id} Details (${incident.site})`;
-            document.getElementById('modalPromptHash').innerText = incident.prompt_sha256 || '(None)';
             
             const redactedSec = document.getElementById('modalRedactedSection');
             if (incident.redacted_prompt) {

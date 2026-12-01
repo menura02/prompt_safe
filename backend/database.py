@@ -55,28 +55,27 @@ def init_db(db_path: Optional[Union[str, Path]] = None) -> None:
                     risk_score REAL NOT NULL,
                     action TEXT NOT NULL,
                     justification TEXT,
-                    redacted_prompt TEXT,
-                    prompt_sha256 TEXT
+                    redacted_prompt TEXT
                 );
             """)
 
-            # Migration for DBs created before raw prompts were dropped: wipe the old
-            # (encrypted) raw prompts, then drop the column (SQLite >= 3.35). VACUUM below
-            # rewrites the file so the old ciphertext does not linger in free pages.
+            # Migration for old DBs: the raw prompt (original_prompt, encrypted) and its unsalted
+            # SHA-256 (prompt_sha256, brute-forceable for low-entropy data like a TCKN) are wiped
+            # and dropped (SQLite >= 3.35). VACUUM below rewrites the file so old data does not
+            # linger in free pages.
             columns = [r[1] for r in conn.execute("PRAGMA table_info(incidents);")]
-            if "prompt_sha256" not in columns:
-                conn.execute("ALTER TABLE incidents ADD COLUMN prompt_sha256 TEXT;")
-            migrated = "original_prompt" in columns
-            if migrated:
-                conn.execute("UPDATE incidents SET original_prompt = NULL;")
-                conn.execute("ALTER TABLE incidents DROP COLUMN original_prompt;")
+            legacy = [c for c in ("original_prompt", "prompt_sha256") if c in columns]
+            for col in legacy:
+                conn.execute(f"UPDATE incidents SET {col} = NULL;")
+                conn.execute(f"ALTER TABLE incidents DROP COLUMN {col};")
+            migrated = bool(legacy)
 
             conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_timestamp ON incidents(timestamp DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_action ON incidents(action);")
 
         if migrated:
             conn.execute("VACUUM;")
-            logger.warning("Migrated audit DB: raw original prompts were removed.")
+            logger.warning("Migrated audit DB: legacy columns removed: %s", ", ".join(legacy))
         logger.info(f"Database initialized successfully at {get_db_path(db_path)}")
     finally:
         conn.close()
@@ -90,12 +89,11 @@ def log_incident(
     justification: Optional[str] = None,
     redacted_prompt: Optional[str] = None,
     timestamp: Optional[str] = None,
-    prompt_sha256: Optional[str] = None,
     db_path: Optional[Union[str, Path]] = None
 ) -> int:
     """
     Encrypt sensitive fields and record a new incident in the audit store.
-    The raw prompt is never stored; only its SHA-256 (prompt_sha256) for forensic matching.
+    The raw prompt (and any hash of it) is never stored.
     Returns the generated integer incident ID.
     """
     if timestamp is None or not str(timestamp).strip():
@@ -122,8 +120,8 @@ def log_incident(
                 """
                 INSERT INTO incidents (
                     timestamp, site, violations,
-                    risk_score, action, justification, redacted_prompt, prompt_sha256
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                    risk_score, action, justification, redacted_prompt
+                ) VALUES (?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     timestamp,
@@ -132,8 +130,7 @@ def log_incident(
                     float(risk_score),
                     action_clean,
                     enc_justification,
-                    enc_redacted,
-                    prompt_sha256
+                    enc_redacted
                 )
             )
             incident_id = cursor.lastrowid
@@ -158,7 +155,7 @@ def get_incidents(
         cursor = conn.execute(
             """
             SELECT id, timestamp, site, violations,
-                   risk_score, action, justification, redacted_prompt, prompt_sha256
+                   risk_score, action, justification, redacted_prompt
             FROM incidents
             ORDER BY id DESC
             LIMIT ? OFFSET ?;
@@ -188,7 +185,6 @@ def get_incidents(
                 "action": row["action"],
                 "justification": dec_justification,
                 "redacted_prompt": dec_redacted,
-                "prompt_sha256": row["prompt_sha256"],
             })
         return results
     finally:
