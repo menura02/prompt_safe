@@ -11,8 +11,8 @@ BACKEND_DIR = Path(__file__).resolve().parent.parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-import pytest
-from analyzer import PromptAnalyzer, TCKNDetector, CreditCardDetector, APIKeyDetector
+
+from analyzer import analyze_prompt
 
 
 class TestTCKNDetection:
@@ -20,7 +20,7 @@ class TestTCKNDetection:
 
     def test_valid_tckn_positive(self):
         """Scenario 1: Algorithmic valid TCKN 10000000146 detected with HIGH confidence."""
-        res = PromptAnalyzer.analyze("Müşteri TCKN: 10000000146 kontrol et")
+        res = analyze_prompt("Müşteri TCKN: 10000000146 kontrol et")
         assert res["blocked"] is True
         assert len(res["violations"]) == 1
         assert res["violations"][0]["type"] == "TCKN"
@@ -31,7 +31,7 @@ class TestTCKNDetection:
 
     def test_valid_tckn_secondary(self):
         """Additional valid TCKN 10000000214 detected correctly."""
-        res = PromptAnalyzer.analyze("TCKN: 10000000214")
+        res = analyze_prompt("TCKN: 10000000214")
         assert res["blocked"] is True
         assert res["violations"][0]["type"] == "TCKN"
         assert res["violations"][0]["value_masked"] == "100***0214"
@@ -45,7 +45,7 @@ class TestTCKNDetection:
             "11111111111",  # Checksum 2 failure
         ]
         for invalid in invalid_numbers:
-            res = PromptAnalyzer.analyze(f"Rastgele numara: {invalid}")
+            res = analyze_prompt(f"Rastgele numara: {invalid}")
             assert res["blocked"] is False, f"False positive on {invalid}"
             assert len(res["violations"]) == 0
             assert res["redacted_prompt"] is None
@@ -64,7 +64,7 @@ class TestCreditCardDetection:
             "4532-0151-1283-0366",    # Hyphenated formatting
         ]
         for card in valid_cards:
-            res = PromptAnalyzer.analyze(f"Ödeme kartı: {card}")
+            res = analyze_prompt(f"Ödeme kartı: {card}")
             assert res["blocked"] is True, f"Failed to detect valid card: {card}"
             assert any(v["type"] == "CREDIT_CARD" for v in res["violations"])
             assert "[GİZLİ_KART]" in res["redacted_prompt"]
@@ -77,7 +77,7 @@ class TestCreditCardDetection:
             "1111222233334445",       # Invalid checksum
         ]
         for invalid in invalid_cards:
-            res = PromptAnalyzer.analyze(f"Sipariş takip ID: {invalid}")
+            res = analyze_prompt(f"Sipariş takip ID: {invalid}")
             assert res["blocked"] is False, f"False positive on invalid card: {invalid}"
             assert len(res["violations"]) == 0
 
@@ -89,7 +89,7 @@ class TestCreditCardDetection:
             "Kredi kartı bilgim: 5425233430109903 CVV 123",
         ]
         for p in prompts:
-            res = PromptAnalyzer.analyze(p)
+            res = analyze_prompt(p)
             assert res["blocked"] is True
             card_violations = [v for v in res["violations"] if v["type"] == "CREDIT_CARD"]
             assert len(card_violations) > 0
@@ -98,7 +98,7 @@ class TestCreditCardDetection:
 
     def test_credit_card_context_medium_confidence(self):
         """Scenario 6: Card without contextual keywords has MEDIUM confidence."""
-        res = PromptAnalyzer.analyze("ID 4532015112830366 ref")
+        res = analyze_prompt("ID 4532015112830366 ref")
         assert res["blocked"] is True
         card_violations = [v for v in res["violations"] if v["type"] == "CREDIT_CARD"]
         assert len(card_violations) == 1
@@ -112,7 +112,7 @@ class TestAPIKeyDetection:
     def test_openai_api_key(self):
         """Scenario 7: OpenAI API Key pattern detection."""
         key = "sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-        res = PromptAnalyzer.analyze(f"OpenAI anahtarı: {key}")
+        res = analyze_prompt(f"OpenAI anahtarı: {key}")
         assert res["blocked"] is True
         assert res["violations"][0]["type"] == "API_KEY"
         assert res["violations"][0]["confidence"] == "HIGH"
@@ -122,7 +122,7 @@ class TestAPIKeyDetection:
     def test_aws_access_key(self):
         """Scenario 8: AWS Access Key pattern detection."""
         key = "AKIAIOSFODNN7EXAMPLE"
-        res = PromptAnalyzer.analyze(f"AWS key: {key}")
+        res = analyze_prompt(f"AWS key: {key}")
         assert res["blocked"] is True
         assert res["violations"][0]["type"] == "API_KEY"
         assert "[GİZLİ_ANAHTAR]" in res["redacted_prompt"]
@@ -131,7 +131,7 @@ class TestAPIKeyDetection:
     def test_github_token(self):
         """Scenario 9: GitHub Token pattern detection."""
         token = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij"
-        res = PromptAnalyzer.analyze(f"GitHub token: {token}")
+        res = analyze_prompt(f"GitHub token: {token}")
         assert res["blocked"] is True
         assert res["violations"][0]["type"] == "API_KEY"
         assert "[GİZLİ_ANAHTAR]" in res["redacted_prompt"]
@@ -139,8 +139,8 @@ class TestAPIKeyDetection:
 
     def test_google_api_key(self):
         """Scenario 10: Google API key pattern detection."""
-        key = "AIzaSyA1234567890abcdefghijklmnopqrstuvwx"
-        res = PromptAnalyzer.analyze(f"Google key: {key}")
+        key = "AIzaSyA1234567890abcdefghijklmnopqrstuv"
+        res = analyze_prompt(f"Google key: {key}")
         assert res["blocked"] is True
         assert res["violations"][0]["type"] == "API_KEY"
         assert "[GİZLİ_ANAHTAR]" in res["redacted_prompt"]
@@ -152,7 +152,7 @@ class TestRedactionAndMultiViolation:
 
     def test_clean_text_no_violations(self):
         """Scenario 11: Clean text returns blocked=False, risk=0.0, redacted=None."""
-        res = PromptAnalyzer.analyze("Bugün hava çok güzel ve proje harika ilerliyor.")
+        res = analyze_prompt("Bugün hava çok güzel ve proje harika ilerliyor.")
         assert res["blocked"] is False
         assert res["risk_score"] == 0.0
         assert res["violations"] == []
@@ -166,7 +166,7 @@ class TestRedactionAndMultiViolation:
             "Kredi kart numarası: 4532 0151 1283 0366\n"
             "API erişimi için şu anahtarı kullan: sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
         )
-        res = PromptAnalyzer.analyze(prompt)
+        res = analyze_prompt(prompt)
         assert res["blocked"] is True
         assert len(res["violations"]) == 3
         assert res["risk_score"] >= 0.90
@@ -183,6 +183,6 @@ class TestRedactionAndMultiViolation:
 
     def test_edge_cases(self):
         """Edge cases: empty string, whitespace only, None handling."""
-        assert PromptAnalyzer.analyze("")["blocked"] is False
-        assert PromptAnalyzer.analyze("   \n\t  ")["blocked"] is False
-        assert PromptAnalyzer.analyze(None)["blocked"] is False
+        assert analyze_prompt("")["blocked"] is False
+        assert analyze_prompt("   \n\t  ")["blocked"] is False
+        assert analyze_prompt(None)["blocked"] is False

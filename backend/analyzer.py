@@ -1,288 +1,283 @@
 """
-PromptSafe - DLP Detection Engine
-Module: backend/analyzer.py
+PromptSafe - DLP detection engine (backend/analyzer.py)
 
-Detects Turkish National ID Numbers (TCKN), Payment Cards (with Luhn validation & context proximity scoring),
-and Cloud / AI API keys (OpenAI, AWS, GitHub, Google). Performs greedy span de-confliction and prompt redaction.
+Pipeline:  normalize -> detect on normalized text -> resolve overlaps -> redact the ORIGINAL text.
+
+1. normalize(): NFKC, drop Unicode format chars (zero-width, soft hyphen...), map any Unicode
+   decimal digit to ASCII. Every normalized char keeps the index of the original char it came
+   from, so a match found on normalized text can be cut out of the original prompt exactly.
+2. Detectors (each returns Match objects in normalized coordinates):
+   TCKN (checksum), payment cards (Luhn + brand prefix), IBAN (mod-97), and one PATTERNS
+   table for API keys, JWTs and PEM private keys.
+3. resolve_overlaps(): earliest, then longest match wins; the rest are dropped.
+4. Public contract: analyze_prompt(prompt, site=None) -> dict (see its docstring).
 """
 
 import re
+import unicodedata
+from itertools import accumulate
 from dataclasses import dataclass, field
-from typing import List, Optional, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple
 
 
 @dataclass
-class MatchSpan:
-    start: int
+class Match:
+    start: int  # normalized-text coordinates until analyze_prompt maps them back
     end: int
-    raw_value: str
-    violation_type: str
+    type: str
     placeholder: str
-    value_masked: str
-    confidence: str
-    context_keywords: List[str] = field(default_factory=list)
+    masked: str
+    confidence: str = "HIGH"
+    keywords: List[str] = field(default_factory=list)
 
 
-class TCKNDetector:
+# --------------------------------------------------------------------------- normalization
+def normalize(text: str) -> Tuple[str, List[int]]:
+    """Return (normalized_text, index_map) where index_map[i] is the original index of norm char i."""
+    out: List[str] = []
+    index_map: List[int] = []
+    for i, ch in enumerate(text):
+        for c in unicodedata.normalize("NFKC", ch):
+            cat = unicodedata.category(c)
+            if cat == "Cf":
+                continue
+            if cat == "Nd":
+                c = str(unicodedata.decimal(c))
+            out.append(c)
+            index_map.append(i)
+    return "".join(out), index_map
+
+
+# --------------------------------------------------------------------------- TCKN
+# Overlapping candidates are tried too (zero-width lookahead scan); single separator between digits.
+_TCKN_RE = re.compile(r"(?<![0-9])(?=([1-9](?:[ .\-]?[0-9]){10})(?![0-9]))")
+
+
+def tckn_checksum_ok(d: str) -> bool:
+    """Official TCKN rules: d10 = (7*odd - even) % 10 and d11 = sum(d1..d10) % 10."""
+    if len(d) != 11 or not d.isdigit() or d[0] == "0":
+        return False
+    n = [int(c) for c in d]
+    return (sum(n[0:9:2]) * 7 - sum(n[1:8:2])) % 10 == n[9] and sum(n[:10]) % 10 == n[10]
+
+
+def find_tckn(text: str) -> List[Match]:
+    found = []
+    for m in _TCKN_RE.finditer(text):
+        raw = m.group(1)
+        digits = re.sub(r"\D", "", raw)
+        if tckn_checksum_ok(digits):
+            found.append(Match(m.start(1), m.end(1), "TCKN", "[GİZLİ_TCKN]", f"{digits[:3]}***{digits[7:]}"))
+    return found
+
+
+# --------------------------------------------------------------------------- payment cards
+# A run of digits joined by short separators (space, hyphen, dot); the _ML variant also allows one line break.
+_CARD_RUN_RE = re.compile(r"[0-9](?:[ .\-]{0,3}[0-9])*")
+_CARD_RUN_ML_RE = re.compile(r"[0-9](?:[ .\-]{0,3}(?:\r?\n[ .\-]{0,3})?[0-9])*")
+_CARD_CONTEXT = ["kart", "card", "visa", "master", "amex", "cvv", "cvc",
+                 "expiry", "son kullanma", "kredi", "banka", "numaram", "hesap"]
+
+
+def luhn_ok(digits: str) -> bool:
+    """Standard Luhn (mod 10) check; all-zero strings are rejected."""
+    if set(digits) == {"0"}:
+        return False
+    total = 0
+    for i, ch in enumerate(reversed(digits)):
+        n = int(ch) * (2 if i % 2 else 1)
+        total += n - 9 if n > 9 else n
+    return total % 10 == 0
+
+
+def brand_ok(d: str) -> bool:
+    """Known brand prefix AND a length that brand actually issues (keeps random sub-windows out).
+    Visa 4 (13/16/19); MC 51-55, 2221-2720 (16); Amex 34/37 (15); Discover 6011, 65, 644-649, JCB 3528-3589,
+    UnionPay 62 (16-19); Troy 9792 (16)."""
+    n, p2, p3, p4 = len(d), int(d[:2]), int(d[:3]), int(d[:4])
+    if d[0] == "4":
+        return n in (13, 16, 19)
+    if 51 <= p2 <= 55 or 2221 <= p4 <= 2720 or p4 == 9792:
+        return n == 16
+    if p2 in (34, 37):
+        return n == 15
+    return 16 <= n <= 19 and (p4 == 6011 or p2 in (65, 62) or 644 <= p3 <= 649 or 3528 <= p4 <= 3589)
+
+
+def _card_windows(positions: List[int], digits: str) -> List[Tuple[int, int]]:
+    """Valid (Luhn + brand) 13-19 digit windows of one digit run, longest first, non-overlapping.
+
+    A window must start and end at a separator boundary, so a lone 13-19 digit number is judged as a
+    whole; only runs of 20-40 contiguous-ish digits may be cut anywhere (e.g. "20244111..." glued prefix).
+    Luhn sums come from prefix sums (O(1) per window) so long digit blobs cannot blow up the runtime.
     """
-    Turkish National Identity Number (TCKN) Detector.
-    Regex checks for 11-digit numbers starting with non-zero digit.
-    Applies official mod 10 & mod 11 algorithmic checksums.
-    """
-    REGEX = re.compile(r'\b[1-9]\d{10}\b')
+    n = len(digits)
+    ds = [int(c) for c in digits]
+    # plain[q][j] / dbl[q][j]: sum over indices k < j with k % 2 == q of digit / of its Luhn-doubled value
+    two = [d * 2 - 9 if d > 4 else d * 2 for d in ds]
+    plain = [[0, *accumulate(d if k % 2 == q else 0 for k, d in enumerate(ds))] for q in (0, 1)]
+    dbl = [[0, *accumulate(d if k % 2 == q else 0 for k, d in enumerate(two))] for q in (0, 1)]
 
-    @staticmethod
-    def validate_checksum(tckn: str) -> bool:
-        """
-        Validate 11-digit TCKN checksum algorithms:
-        Rule 1: ((d1+d3+d5+d7+d9)*7 - (d2+d4+d6+d8)) % 10 == d10
-        Rule 2: (sum(d1..d10)) % 10 == d11
-        """
-        if len(tckn) != 11 or not tckn.isdigit() or tckn[0] == '0':
-            return False
+    def luhn(s: int, e: int) -> bool:  # digit e-1 is plain, e-2 doubled, ...
+        q = (e - 1) % 2
+        return (plain[q][e] - plain[q][s] + dbl[1 - q][e] - dbl[1 - q][s]) % 10 == 0
 
-        d = [int(c) for c in tckn]
-        odd_sum = sum(d[0:9:2])   # d1, d3, d5, d7, d9 (indices 0, 2, 4, 6, 8)
-        even_sum = sum(d[1:8:2])  # d2, d4, d6, d8 (indices 1, 3, 5, 7)
-
-        c1 = ((odd_sum * 7) - even_sum) % 10
-        c2 = sum(d[:10]) % 10
-
-        return c1 == d[9] and c2 == d[10]
-
-    @classmethod
-    def mask_tckn(cls, tckn: str) -> str:
-        """Mask TCKN showing first 3 and last 4 digits (e.g. 100***0146)."""
-        return f"{tckn[:3]}***{tckn[7:]}"
-
-    @classmethod
-    def find_matches(cls, text: str) -> List[MatchSpan]:
-        matches: List[MatchSpan] = []
-        for m in cls.REGEX.finditer(text):
-            raw = m.group()
-            if cls.validate_checksum(raw):
-                matches.append(
-                    MatchSpan(
-                        start=m.start(),
-                        end=m.end(),
-                        raw_value=raw,
-                        violation_type="TCKN",
-                        placeholder="[GİZLİ_TCKN]",
-                        value_masked=cls.mask_tckn(raw),
-                        confidence="HIGH",
-                        context_keywords=[]
-                    )
-                )
-        return matches
+    if 19 < n <= 40:
+        pairs = [(s, s + w) for s in range(n) if digits[s] in "234569" for w in range(13, 20) if s + w <= n]
+    else:
+        cuts = [0] + [k for k in range(1, n) if positions[k] - positions[k - 1] > 1] + [n]
+        pairs = []
+        for i, s in enumerate(cuts):
+            if s == n or digits[s] not in "234569":  # no card brand starts with another digit
+                continue
+            j = i + 1
+            while j < len(cuts) and cuts[j] - s <= 19:
+                if cuts[j] - s >= 13:
+                    pairs.append((s, cuts[j]))
+                j += 1
+    valid = [(s, e) for s, e in pairs if luhn(s, e) and brand_ok(digits[s:e]) and set(digits[s:e]) != {"0"}]
+    chosen: List[Tuple[int, int]] = []
+    used = [False] * n
+    for s, e in sorted(valid, key=lambda w: (w[0] - w[1], w[0])):  # longest, then leftmost
+        if not any(used[s:e]):
+            used[s:e] = [True] * (e - s)
+            chosen.append((s, e))
+    return sorted(chosen)
 
 
-class CreditCardDetector:
-    """
-    Payment Card Detector.
-    Matches 13-19 digit sequences (contiguous or separated by spaces/hyphens).
-    Validates numbers via the Luhn (Mod 10) algorithm.
-    Applies +/- 50 characters contextual keyword proximity scoring (HIGH vs MEDIUM confidence).
-    """
-    REGEX = re.compile(r'\b(?:\d[ -]*?){13,19}\b')
-    
-    CONTEXT_KEYWORDS = [
-        "kart", "card", "visa", "master", "amex", "cvv", "cvc",
-        "expiry", "son kullanma", "kredi", "banka", "numaram", "hesap"
+def _mask_card(d: str) -> str:
+    stars = {16: "**** ****", 15: "******"}.get(len(d), "****")
+    return f"{d[:4]} {stars} {d[-4:]}"
+
+
+def _scan_cards(text: str, run_re: "re.Pattern[str]") -> List[Match]:
+    found = []
+    for run in run_re.finditer(text):
+        positions = [run.start() + i for i, c in enumerate(run.group()) if c.isdigit()]
+        digits = "".join(text[p] for p in positions)
+        for s, e in _card_windows(positions, digits):
+            start, end = positions[s], positions[e - 1] + 1
+            window = text[max(0, start - 50):end + 50].replace("İ", "i").replace("I", "ı").lower()
+            kws = [k for k in _CARD_CONTEXT if k in window]
+            found.append(Match(start, end, "CREDIT_CARD", "[GİZLİ_KART]", _mask_card(digits[s:e]),
+                               "HIGH" if kws else "MEDIUM", kws))
+    return found
+
+
+def find_cards(text: str) -> List[Match]:
+    """Pass 1 looks inside single lines. Pass 2 also lets a card continue across one line break, but
+    only keeps matches that cross a break and touch no pass-1 match (so lists of cards don't merge)."""
+    found = _scan_cards(text, _CARD_RUN_RE)
+    for m in _scan_cards(text, _CARD_RUN_ML_RE):
+        if "\n" in text[m.start:m.end] and not any(m.start < f.end and f.start < m.end for f in found):
+            found.append(m)
+    return found
+
+
+# --------------------------------------------------------------------------- IBAN (TR)
+_IBAN_RE = re.compile(r"(?<![A-Za-z0-9])[Tt][Rr]\d{2}(?: ?\d{4}){5} ?\d{2}(?![0-9])")
+
+
+def iban_mod97_ok(iban: str) -> bool:
+    """ISO 13616: move the first 4 chars to the end, letters -> numbers (A=10..Z=35), value % 97 == 1."""
+    moved = iban[4:] + iban[:4]
+    return int("".join(str(int(c, 36)) for c in moved)) % 97 == 1
+
+
+def find_ibans(text: str) -> List[Match]:
+    found = []
+    for m in _IBAN_RE.finditer(text):
+        iban = m.group().replace(" ", "").upper()
+        if iban_mod97_ok(iban):
+            found.append(Match(m.start(), m.end(), "IBAN", "[GİZLİ_IBAN]", f"{iban[:4]}****{iban[-2:]}"))
+    return found
+
+
+# --------------------------------------------------------------------------- API keys, JWT, PEM
+_L = r"(?<![A-Za-z0-9_-])"  # token left boundary: letters, digits, '_' and '-' belong to a token
+_R = r"(?![A-Za-z0-9_-])"   # token right boundary: nothing may trail, so no key tail can leak
+
+# (violation type, regex, placeholder). If a pattern has a capture group only that group is redacted.
+PATTERNS: List[Tuple[str, "re.Pattern[str]", str]] = [
+    (t, re.compile(rx), ph) for t, rx, ph in [
+        # AWS access key id; secret key only next to its well-known name (40 chars alone is too ambiguous)
+        ("API_KEY", _L + r"(?:AKIA|ASIA)[0-9A-Z]{16}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", r"(?i:aws_secret_access_key)\s*[=:]\s*[\"']?(?<![A-Za-z0-9/+=])([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])", "[GİZLİ_ANAHTAR]"),
+        # OpenAI (project / service-account / admin, legacy 48-char) and Anthropic
+        ("API_KEY", _L + r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _L + r"sk-[A-Za-z0-9]{48}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _L + r"sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}" + _R, "[GİZLİ_ANAHTAR]"),
+        # GitHub, Google, Slack, Stripe
+        ("API_KEY", _L + r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _L + r"github_pat_[A-Za-z0-9_]{40,}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _L + r"AIza[0-9A-Za-z_-]{35}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _L + r"xox[baprs]-[A-Za-z0-9-]{10,}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _L + r"(?:sk|rk)_live_[A-Za-z0-9]{20,}" + _R, "[GİZLİ_ANAHTAR]"),
+        # JWT: header.payload.signature, both JSON parts start with "eyJ" ('{"')
+        ("JWT", _L + r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "[GİZLİ_JWT]"),
+        # PEM private key: whole block; without END line, the BEGIN line plus the base64 lines after it
+        ("PRIVATE_KEY", r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
+                        r"|(?:\r?\n[A-Za-z0-9+/]{8,}={0,2}[ \t]*)*)", "[GİZLİ_ÖZEL_ANAHTAR]"),
     ]
-
-    @staticmethod
-    def validate_luhn(card_number: str) -> bool:
-        """
-        Validate card number using standard Luhn (Mod 10) algorithm.
-        Rejects all-zeros or numbers outside 13-19 digit range.
-        """
-        digits = [int(c) for c in card_number if c.isdigit()]
-        if len(digits) < 13 or len(digits) > 19:
-            return False
-        if all(d == 0 for d in digits):
-            return False
-
-        checksum = 0
-        reverse_digits = digits[::-1]
-        for i, digit in enumerate(reverse_digits):
-            if i % 2 == 1:
-                doubled = digit * 2
-                if doubled > 9:
-                    doubled -= 9
-                checksum += doubled
-            else:
-                checksum += digit
-        return checksum % 10 == 0
-
-    @classmethod
-    def check_context(cls, text: str, start: int, end: int) -> List[str]:
-        """Check for contextual keywords within +/- 50 characters window."""
-        window_start = max(0, start - 50)
-        window_end = min(len(text), end + 50)
-        window = text[window_start:window_end].replace("İ", "i").replace("I", "ı").lower()
-        found = [kw for kw in cls.CONTEXT_KEYWORDS if kw in window]
-        return found
-
-    @classmethod
-    def mask_card(cls, digits: str) -> str:
-        """Mask credit card preserving first 4 and last 4 digits."""
-        if len(digits) == 16:
-            return f"{digits[:4]} **** **** {digits[-4:]}"
-        elif len(digits) == 15:
-            return f"{digits[:4]} ****** {digits[-4:]}"
-        else:
-            return f"{digits[:4]} **** {digits[-4:]}"
-
-    @classmethod
-    def find_matches(cls, text: str) -> List[MatchSpan]:
-        matches: List[MatchSpan] = []
-        for m in cls.REGEX.finditer(text):
-            raw = m.group()
-            digits = re.sub(r'\D', '', raw)
-            if 13 <= len(digits) <= 19 and cls.validate_luhn(digits):
-                keywords = cls.check_context(text, m.start(), m.end())
-                confidence = "HIGH" if len(keywords) > 0 else "MEDIUM"
-                matches.append(
-                    MatchSpan(
-                        start=m.start(),
-                        end=m.end(),
-                        raw_value=raw,
-                        violation_type="CREDIT_CARD",
-                        placeholder="[GİZLİ_KART]",
-                        value_masked=cls.mask_card(digits),
-                        confidence=confidence,
-                        context_keywords=keywords
-                    )
-                )
-        return matches
+]
 
 
-class APIKeyDetector:
-    """
-    Developer and Cloud API Key Detector.
-    Identifies OpenAI, AWS Access/Secret, GitHub Token, and Google API Key patterns.
-    """
-    PATTERNS = [
-        ("AWS_ACCESS_KEY", re.compile(r'\bAKIA[0-9A-Z]{16}\b')),
-        ("OPENAI_KEY", re.compile(r'\bsk-proj-[A-Za-z0-9_-]{40,}\b|\bsk-[A-Za-z0-9]{32,}\b')),
-        ("GITHUB_TOKEN", re.compile(r'\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36}\b')),
-        ("GOOGLE_API_KEY", re.compile(r'\bAIza[0-9A-Za-z\-_]{35}')),
-    ]
-
-    @classmethod
-    def mask_key(cls, key: str) -> str:
-        """Mask key preserving first 4 and last 4 characters."""
-        if len(key) > 8:
-            return f"{key[:4]}****{key[-4:]}"
-        return "****"
-
-    @classmethod
-    def find_matches(cls, text: str) -> List[MatchSpan]:
-        matches: List[MatchSpan] = []
-        for key_type, pattern in cls.PATTERNS:
-            for m in pattern.finditer(text):
-                raw = m.group()
-                matches.append(
-                    MatchSpan(
-                        start=m.start(),
-                        end=m.end(),
-                        raw_value=raw,
-                        violation_type="API_KEY",
-                        placeholder="[GİZLİ_ANAHTAR]",
-                        value_masked=cls.mask_key(raw),
-                        confidence="HIGH",
-                        context_keywords=[]
-                    )
-                )
-        return matches
+def _mask_secret(kind: str, raw: str) -> str:
+    if kind == "PRIVATE_KEY":
+        return "-----BEGIN PRIVATE KEY----- ****"
+    return f"{raw[:4]}****{raw[-4:]}" if len(raw) > 8 else "****"
 
 
-class RedactionEngine:
-    """
-    De-conflicts overlapping detection match spans and constructs sanitized prompt text.
-    """
-    @staticmethod
-    def deconflict_and_redact(prompt: str, matches: List[MatchSpan]) -> tuple[str, List[MatchSpan]]:
-        if not matches:
-            return prompt, []
-
-        # Sort by start ascending, then by length descending (-end)
-        sorted_matches = sorted(matches, key=lambda x: (x.start, -x.end))
-        
-        non_overlapping: List[MatchSpan] = []
-        last_end = 0
-        for m in sorted_matches:
-            if m.start >= last_end:
-                non_overlapping.append(m)
-                last_end = m.end
-
-        # Assemble redacted prompt string
-        redacted_parts: List[str] = []
-        last_idx = 0
-        for m in non_overlapping:
-            redacted_parts.append(prompt[last_idx:m.start])
-            redacted_parts.append(m.placeholder)
-            last_idx = m.end
-        redacted_parts.append(prompt[last_idx:])
-        
-        return "".join(redacted_parts), non_overlapping
+def find_secrets(text: str) -> List[Match]:
+    found = []
+    for kind, rx, placeholder in PATTERNS:
+        for m in rx.finditer(text):
+            g = 1 if rx.groups else 0
+            found.append(Match(m.start(g), m.end(g), kind, placeholder, _mask_secret(kind, m.group(g))))
+    return found
 
 
-class PromptAnalyzer:
-    """
-    Core DLP Analysis Orchestrator.
-    Executes detectors, resolves overlaps, redacts sensitive text, and computes overall risk score.
-    """
-    @classmethod
-    def analyze(cls, prompt: str, site: Optional[str] = None) -> Dict[str, Any]:
-        if not prompt or not prompt.strip():
-            return {
-                "blocked": False,
-                "risk_score": 0.0,
-                "violations": [],
-                "redacted_prompt": None
-            }
-
-        all_matches: List[MatchSpan] = []
-        all_matches.extend(TCKNDetector.find_matches(prompt))
-        all_matches.extend(CreditCardDetector.find_matches(prompt))
-        all_matches.extend(APIKeyDetector.find_matches(prompt))
-
-        if not all_matches:
-            return {
-                "blocked": False,
-                "risk_score": 0.0,
-                "violations": [],
-                "redacted_prompt": None
-            }
-
-        # Redact and de-conflict
-        redacted_prompt, active_matches = RedactionEngine.deconflict_and_redact(prompt, all_matches)
-
-        # Build violations metadata list
-        violations = [
-            {
-                "type": m.violation_type,
-                "value_masked": m.value_masked,
-                "confidence": m.confidence,
-                "context_keywords": m.context_keywords
-            }
-            for m in active_matches
-        ]
-
-        # Calculate risk score
-        has_high = any(v["confidence"] == "HIGH" for v in violations)
-        base_score = 0.85 if has_high else 0.65
-        risk_score = round(min(1.0, base_score + 0.05 * (len(violations) - 1)), 2)
-
-        return {
-            "blocked": True,
-            "risk_score": risk_score,
-            "violations": violations,
-            "redacted_prompt": redacted_prompt
-        }
+# --------------------------------------------------------------------------- orchestration
+def resolve_overlaps(matches: List[Match]) -> List[Match]:
+    """Earliest start wins, longer wins on ties; overlapping losers are dropped."""
+    kept: List[Match] = []
+    last_end = 0
+    for m in sorted(matches, key=lambda x: (x.start, -x.end)):
+        if m.start >= last_end:
+            kept.append(m)
+            last_end = m.end
+    return kept
 
 
 def analyze_prompt(prompt: str, site: Optional[str] = None) -> Dict[str, Any]:
-    """Module-level convenience wrapper for PromptAnalyzer.analyze."""
-    return PromptAnalyzer.analyze(prompt, site)
+    """
+    Scan a prompt for TCKN, CREDIT_CARD, IBAN, PRIVATE_KEY, JWT and API_KEY.
+
+    Returns {"blocked", "risk_score", "violations": [{"type", "value_masked", "confidence",
+    "context_keywords"}], "redacted_prompt"}; redacted_prompt is None when nothing was found.
+    Any finding (HIGH or MEDIUM) blocks. `site` is accepted for API compatibility but unused.
+    """
+    clean = {"blocked": False, "risk_score": 0.0, "violations": [], "redacted_prompt": None}
+    if not prompt or not prompt.strip():
+        return clean
+
+    text, index_map = normalize(prompt)
+    matches = resolve_overlaps(find_tckn(text) + find_cards(text) + find_ibans(text) + find_secrets(text))
+    if not matches:
+        return clean
+
+    # Redact on the ORIGINAL prompt: map normalized spans back through index_map.
+    parts, pos = [], 0
+    for m in matches:
+        start, end = index_map[m.start], index_map[m.end - 1] + 1
+        parts += [prompt[pos:start], m.placeholder]
+        pos = end
+    parts.append(prompt[pos:])
+
+    violations = [{"type": m.type, "value_masked": m.masked, "confidence": m.confidence,
+                   "context_keywords": m.keywords} for m in matches]
+    base = 0.85 if any(m.confidence == "HIGH" for m in matches) else 0.65
+    return {"blocked": True,
+            "risk_score": round(min(1.0, base + 0.05 * (len(matches) - 1)), 2),
+            "violations": violations,
+            "redacted_prompt": "".join(parts)}
