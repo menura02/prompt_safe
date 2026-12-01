@@ -103,8 +103,10 @@
 
   const getText = (el) => el.value || el.innerText || el.textContent || '';
 
-  // Whitespace is collapsed because innerText adds blank lines between <p> blocks.
-  const sameText = (a, b) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
+  // Exact comparison: only line-break differences are ignored (innerText adds blank lines
+  // between <p> blocks). Spaces matter, so 'no 1  46' and 'no 1 46' are different texts.
+  const normalize = (t) => t.replace(/\r\n/g, '\n').replace(/\n{2,}/g, '\n').trim();
+  const sameText = (a, b) => normalize(a) === normalize(b);
 
   function setText(el, text) {
     el.focus();
@@ -112,12 +114,17 @@
       // The native setter makes React notice the change.
       const proto = el.tagName === 'TEXTAREA' ? window.HTMLTextAreaElement : window.HTMLInputElement;
       Object.getOwnPropertyDescriptor(proto.prototype, 'value').set.call(el, text);
-    } else {
-      el.innerHTML = text
-        .split('\n')
-        .map((line) => `<p>${escapeHtml(line) || '<br>'}</p>`)
-        .join('');
+      el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
+      return;
     }
+    // Rich editors (ProseMirror, Quill) keep their own state: typing through execCommand
+    // goes through their normal input path. If it fails, fall back to writing the HTML.
+    const typed = document.execCommand('selectAll') && document.execCommand('insertText', false, text);
+    if (typed && sameText(getText(el), text)) return;
+    el.innerHTML = text
+      .split('\n')
+      .map((line) => `<p>${escapeHtml(line) || '<br>'}</p>`)
+      .join('');
     el.dispatchEvent(new InputEvent('input', { bubbles: true, cancelable: true, inputType: 'insertText', data: text }));
   }
 
@@ -209,11 +216,15 @@
       TCKN: ['pgrd-tag-tckn', 'T.C. Kimlik No'],
       CREDIT_CARD: ['pgrd-tag-card', 'Kredi Kartı'],
       API_KEY: ['pgrd-tag-apikey', 'API Anahtarı / Token'],
+      IBAN: ['pgrd-tag-card', 'IBAN'],
+      JWT: ['pgrd-tag-apikey', 'JWT Oturum Anahtarı'],
+      PRIVATE_KEY: ['pgrd-tag-apikey', 'Özel Anahtar (PEM)'],
       SERVICE_UNAVAILABLE: ['pgrd-tag-service', 'Servis Kesintisi']
     };
+    const UNKNOWN_TAG = ['pgrd-tag-apikey', 'Hassas Veri'];
     const violationsHtml = (data.violations || [])
       .map((v) => {
-        const [tagClass, label] = TAGS[v.type] || TAGS.TCKN;
+        const [tagClass, label] = TAGS[v.type] || UNKNOWN_TAG;
         return `
           <div class="pgrd-violation-row">
             <span class="pgrd-violation-tag ${tagClass}">🛡️ ${escapeHtml(label)}</span>

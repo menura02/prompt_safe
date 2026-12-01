@@ -47,8 +47,9 @@ async function checkPrompt(request, sender) {
     return {
       success: true,
       data: {
-        action: data.blocked ? 'BLOCK' : 'ALLOW',
-        blocked: data.blocked,
+        // Fail closed: anything other than an explicit `blocked: false` counts as blocked.
+        action: data.blocked !== false ? 'BLOCK' : 'ALLOW',
+        blocked: data.blocked !== false,
         risk_score: data.risk_score,
         violations: data.violations || [],
         redacted_prompt: data.redacted_prompt || null

@@ -109,6 +109,14 @@ const hangingFetch = (opts) => new Promise((_, reject) => {
     assert.strictEqual(res.data.blocked, false);
   });
 
+  await test('CHECK_PROMPT: missing or invalid `blocked` fails closed to BLOCK', async () => {
+    for (const body of [{ risk_score: 0, violations: [] }, { blocked: null }, { blocked: 'no' }, {}]) {
+      const res = await loadBackground(okJson(body)).send(check);
+      assert.strictEqual(res.data.action, 'BLOCK', JSON.stringify(body));
+      assert.strictEqual(res.data.blocked, true);
+    }
+  });
+
   await test('LOG_INCIDENT: client header, all four actions, no original_prompt in the body', async () => {
     for (const action of ['BLOCKED', 'REDACTED', 'JUSTIFIED', 'CANCELLED']) {
       let seen;

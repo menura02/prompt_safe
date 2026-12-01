@@ -176,6 +176,8 @@ function createPage(hostname) {
     documentElement,
     body,
     createElement: (tag) => new MockElement(tag),
+    // Like Chrome: a command nobody implemented returns false. Tests set page.exec to emulate an editor.
+    execCommand: (cmd, ui, value) => (page.exec ? page.exec(cmd, value) : false),
     getElementById: (id) => find(documentElement, (el) => el.id === id),
     querySelector: (selector) => documentElement.querySelector(selector),
     addEventListener: (type, fn, capture) => {
@@ -217,7 +219,8 @@ function createPage(hostname) {
     return ev;
   };
 
-  return { window, document, MockEvent, MockElement, el, modal, key, click };
+  const page = { window, document, MockEvent, MockElement, el, modal, key, click, exec: null };
+  return page;
 }
 
 // --- Loaders --------------------------------------------------------------------------
@@ -248,7 +251,7 @@ function loadContent(hostname, handlers = {}) {
   };
   vm.createContext(sandbox);
   vm.runInContext(read('content.js'), sandbox);
-  return { ...page, sent, ofType: (type) => sent.filter((m) => m.type === type) };
+  return Object.assign(page, { sent, ofType: (type) => sent.filter((m) => m.type === type) });
 }
 
 /** Runs background.js and returns `send(message, sender)` that resolves with the response. */
@@ -299,7 +302,7 @@ function openSite(site, handlers, text = 'Gizli 12345678901') {
   const send = page.el('button', { attrs, parent: box });
   const pageClicks = []; // clicks that reached the host page, i.e. that were NOT held back
   send.addEventListener('click', (e) => pageClicks.push(e));
-  return { ...page, box, editor, send, pageClicks };
+  return Object.assign(page, { box, editor, send, pageClicks });
 }
 
 const okJson = (body) => async () => ({ ok: true, status: 200, json: async () => body });

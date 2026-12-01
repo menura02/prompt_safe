@@ -400,5 +400,87 @@ function justify(page, reason = JUSTIFICATION) {
     assert.strictEqual(q.pageClicks.length, 0);
   });
 
+  section('Review fixes: labels, editor write, exact comparison');
+
+  const labelOf = async (type) => {
+    const p = openSite('chatgpt', handlers({ ...BLOCK, data: { ...BLOCK.data, violations: [{ type, value_masked: 'x' }] } }));
+    p.key(p.editor);
+    await settle();
+    return p.modal().innerHTML;
+  };
+  for (const [type, label] of [
+    ['TCKN', 'T.C. Kimlik No'], ['CREDIT_CARD', 'Kredi Kartı'], ['API_KEY', 'API Anahtarı / Token'],
+    ['IBAN', 'IBAN'], ['JWT', 'JWT Oturum Anahtarı'], ['PRIVATE_KEY', 'Özel Anahtar (PEM)'],
+    ['SOMETHING_NEW', 'Hassas Veri']
+  ]) {
+    await test(`Modal label: ${type} -> ${label}`, async () => {
+      const html = await labelOf(type);
+      assert.ok(html.includes(label), `missing label ${label}`);
+      if (type !== 'TCKN') assert.ok(!html.includes('T.C. Kimlik No'), 'must not fall back to the TCKN label');
+    });
+  }
+
+  await test('contenteditable: execCommand path is used and innerHTML is left alone', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    const calls = [];
+    p.exec = (cmd, value) => {
+      calls.push(cmd);
+      if (cmd === 'insertText') p.editor.innerText = value;
+      return true;
+    };
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.deepStrictEqual(calls, ['selectAll', 'insertText']);
+    assert.strictEqual(p.editor.innerHTML, '', 'no innerHTML fallback');
+    assert.strictEqual(p.editor.innerText, 'Gizli [GİZLİ_TCKN]');
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('contenteditable: execCommand returns false -> innerHTML fallback', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    p.exec = () => false;
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.ok(p.editor.innerHTML.includes('<p>Gizli [GİZLİ_TCKN]</p>'));
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('contenteditable: execCommand "succeeds" but editor text is wrong -> innerHTML fallback', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    p.exec = (cmd) => { if (cmd === 'insertText') p.editor.innerText = 'garbage'; return true; };
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.ok(p.editor.innerHTML.includes('<p>Gizli [GİZLİ_TCKN]</p>'));
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('Exact comparison: text differing only in spaces is analyzed again, not sent as approved', async () => {
+    const first = deferred();
+    let calls = 0;
+    const p = openSite('chatgpt', { CHECK_PROMPT: () => (++calls === 1 ? first.promise : ALLOW) }, 'no 100000001  46');
+    p.key(p.editor);
+    await settle();
+    typeText(p.editor, 'no 100000001 46'); // spaces differ only
+    first.resolve(ALLOW);
+    await settle();
+    assert.deepStrictEqual(p.ofType('CHECK_PROMPT').map((m) => m.prompt), ['no 100000001  46', 'no 100000001 46']);
+  });
+
+  await test('Line-break differences alone are still ignored (<p> blocks vs newlines)', async () => {
+    const p = openSite('claude', handlers(ALLOW), 'a\nb');
+    p.key(p.editor);
+    await sleep(0);
+    typeText(p.editor, 'a\n\nb');
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 1);
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
   done();
 })();
