@@ -331,7 +331,8 @@ def test_repeated_pem_begin_is_linear():
     for text in ["-----BEGIN PRIVATE KEY-----\n" * 4000, "-----BEGIN PRIVATE KEY----- " * 3600]:
         t = time.perf_counter()
         res = analyze_prompt(text)
-        assert time.perf_counter() - t < 0.3 and res["blocked"] is True
+        # Linear scan takes ~0.07 s locally; the old quadratic one took 1.6 s. 1 s leaves room for slow CI runners.
+        assert time.perf_counter() - t < 1.0 and res["blocked"] is True
 
 
 @pytest.mark.parametrize("text", ["4 " * 50000, "4" * 100000, "4532015112830366 " * 6000])
@@ -339,4 +340,6 @@ def test_card_worst_cases_stay_fast(text):
     import time
     t = time.perf_counter()
     analyze_prompt(text)
-    assert time.perf_counter() - t < 2
+    # The bound that matters is the extension's 5 s request timeout (a slower answer fails closed).
+    # Locally ~1.6 s; CI runners are slower, so assert a 4 s budget, still under that timeout.
+    assert time.perf_counter() - t < 4
