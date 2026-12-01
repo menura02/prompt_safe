@@ -1,13 +1,10 @@
 /**
- * PromptSafe - Adversarial Stress-Testing Suite for Extension
- * 
- * Deeply challenges:
- * 1. Boundary and Adversarial Prompts (Unicode, XSS, 100KB payloads, Whitespace, Empty)
- * 2. Rapid Double-Submission / Race Conditions
- * 3. Fail-Closed Resilience under simulated HTTP 500 / 503 / Network Timeouts / Malformed JSON
- * 4. Reactivity & React Prototype Descriptors across ChatGPT, Claude, Gemini, Fallback
- * 5. Event Capturing, StopImmediatePropagation, and PreventDefault verification
- * 6. Modal Re-entrancy & DOM Leakage Tests
+ * PromptSafe - adversarial extension tests:
+ * 1. Boundary prompts (empty, whitespace, 100 KB, unicode/XSS)
+ * 2. Rapid double submission
+ * 3. Service worker failures (HTTP 500, cached policies)
+ * 4. Capture-phase precedence over host page handlers
+ * Run: node extension/tests/adversarial.test.js
  */
 
 const fs = require('fs');
@@ -15,10 +12,10 @@ const path = require('path');
 const vm = require('vm');
 const assert = require('assert');
 
-const manifestPath = path.resolve(__dirname, '../../extension/manifest.json');
-const backgroundPath = path.resolve(__dirname, '../../extension/background.js');
-const contentPath = path.resolve(__dirname, '../../extension/content.js');
-const stylesPath = path.resolve(__dirname, '../../extension/styles.css');
+const manifestPath = path.resolve(__dirname, '..', 'manifest.json');
+const backgroundPath = path.resolve(__dirname, '..', 'background.js');
+const contentPath = path.resolve(__dirname, '..', 'content.js');
+const stylesPath = path.resolve(__dirname, '..', 'styles.css');
 
 let passedTests = 0;
 let failedTests = 0;

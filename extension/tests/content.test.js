@@ -1,8 +1,8 @@
 /**
- * PromptSafe - Comprehensive Extension Adversarial Test Suite
- * Validates Manifest V3 compliance, Service Worker Broker, Content Script DOM capture,
- * Site Adapters (ChatGPT, Claude, Gemini, Fallback), Fail-Closed logic, XSS escaping,
- * and User Action Workflows (Redact & Send, Justify & Send, Cancel).
+ * PromptSafe - extension tests: manifest, service worker broker, content script
+ * site adapters (ChatGPT, Claude, Gemini), fail-closed logic, XSS escaping and
+ * the user actions (Redact & Send, Justify & Send, Cancel).
+ * Run: node extension/tests/content.test.js
  */
 
 const fs = require('fs');
@@ -40,10 +40,10 @@ console.log('=== Starting PromptSafe Extension Test Suite ===\n');
 // 1. MANIFEST V3 & FILE INTEGRITY TESTS
 console.log('--- 1. Manifest V3 & File Integrity Tests ---');
 
-const manifestPath = path.resolve(__dirname, '../../extension/manifest.json');
-const backgroundPath = path.resolve(__dirname, '../../extension/background.js');
-const contentPath = path.resolve(__dirname, '../../extension/content.js');
-const stylesPath = path.resolve(__dirname, '../../extension/styles.css');
+const manifestPath = path.resolve(__dirname, '..', 'manifest.json');
+const backgroundPath = path.resolve(__dirname, '..', 'background.js');
+const contentPath = path.resolve(__dirname, '..', 'content.js');
+const stylesPath = path.resolve(__dirname, '..', 'styles.css');
 
 runTest('manifest.json exists and is valid JSON', () => {
   assert.ok(fs.existsSync(manifestPath), 'manifest.json missing');
