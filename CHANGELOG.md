@@ -4,6 +4,36 @@ All notable changes to PromptSafe are documented here. The project follows
 [Semantic Versioning](https://semver.org/). It is a proof of concept and stays
 on 0.x: minor bumps may contain breaking changes.
 
+## [0.10.0]
+
+Breaking: the extension and backend must be updated together (new required header).
+
+### Security
+- Decrypted audit logs were readable by the AI sites' own JavaScript and by any
+  installed extension (permissive CORS with credentials). CORS is removed; the
+  API now requires a Host allowlist (blocks DNS rebinding) and the
+  `X-PromptSafe-Client: extension` header on `/api/*` (blocks web pages).
+- Strict request schemas: action enum, typed violations, size limits, server-side
+  justification check, bounded `limit`/`offset`; lone surrogates no longer cause 500s.
+- Error responses no longer leak exception text; API docs endpoints disabled;
+  dashboard sends CSP, frame and content-type headers.
+- Extension: closed a time-of-check/time-of-use gap (text changed while the
+  analysis was running was sent uninspected); the bypass window for synthetic
+  sends is now synchronous instead of 250 ms.
+- Extension: "Redact & Send" could send the raw text when no redacted version
+  existed; JUSTIFIED and REDACTED submissions now wait for the audit log write
+  and fail closed if it fails; 5 s request timeout (fail-closed).
+- Extension: message sender is verified; `activeTab` and `storage` permissions
+  removed; modal uses a closed Shadow Root; raw prompt is no longer sent to the log.
+
+### Changed
+- Claude send-button selector no longer falls back to "first button with an SVG".
+- Extension tests moved to `extension/tests/` with a shared test harness;
+  previously some async tests could never fail.
+
+### Removed
+- Unused policy sync / health-check message handlers in the extension.
+
 ## [0.9.2]
 
 ### Fixed (documentation)

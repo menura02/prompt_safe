@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "PromptSafe",
-  "version": "0.9.2",
+  "version": "0.10.0",
   "description": "Shadow AI ve LLM kullanımını denetleyen kurumsal DLP eklentisi",
   "host_permissions": [
     "https://chatgpt.com/*",

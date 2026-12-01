@@ -1,4 +1,4 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.9.2)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.10.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-brightgreen.svg)](https://www.python.org/)
@@ -142,6 +142,17 @@ sequenceDiagram
 
 ---
 
+### Local API protection
+
+The backend listens on loopback only and has no CORS. Two checks run on every request:
+
+1. **Host allowlist** (`127.0.0.1:8000`, `localhost:8000`): blocks DNS rebinding, where an attacker's domain resolves to 127.0.0.1.
+2. **`X-PromptSafe-Client: extension` header on `/api/*`**: a custom header forces a CORS preflight, which fails because no CORS is configured, so web pages (including the AI sites themselves) cannot call or read the API. The extension's service worker has `host_permissions` for localhost and adds the header itself.
+
+Other processes on the same machine are outside this threat model (see Known Limitations).
+
+---
+
 ## 📁 Project Directory Structure
 
 ```
@@ -150,7 +161,7 @@ promptsafe/
 │   ├── analyzer.py                 # DLP Detection Engine (TCKN, Credit Cards, API Keys, Redaction)
 │   ├── database.py                 # SQLite Audit Logging store with Fernet field encryption
 │   ├── encryption.py               # Fernet (AES-128-CBC + HMAC-SHA256) cryptography provider
-│   ├── main.py                     # FastAPI web application, REST endpoints, CORS & Dashboard
+│   ├── main.py                     # FastAPI web application, REST endpoints, request guards & Dashboard
 │   ├── requirements.txt            # Python dependencies (FastAPI, Uvicorn, Cryptography, Jinja2, Pytest)
 │   ├── templates/
 │   │   └── dashboard.html          # Incident Response & Audit Web Console (Jinja2)
@@ -233,8 +244,12 @@ promptsafe/
    ```
 
 6. Confirm the Backend is running:
-   - Open [http://localhost:8000/api/health](http://localhost:8000/api/health) in your browser.
-   - Expected response: `{"status": "ok", "version": "0.9.2"}`
+   - `/api/*` endpoints only answer requests that carry the `X-PromptSafe-Client: extension` header
+     (the extension adds it; a web page cannot, see [Local API protection](#local-api-protection)):
+     ```bash
+     curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
+     ```
+   - Expected response: `{"status":"ok","version":"0.10.0"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -249,7 +264,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.9.2`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.10.0`.
 
 ---
 
