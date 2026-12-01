@@ -30,7 +30,9 @@ from cryptography.fernet import Fernet
 import encryption
 import database
 import analyzer
-from main import app
+from main import app, CLIENT_HEADER, CLIENT_HEADER_VALUE
+
+CLIENT_HEADERS = {CLIENT_HEADER: CLIENT_HEADER_VALUE}
 
 
 @pytest.fixture
@@ -41,6 +43,7 @@ def isolated_env(tmp_path, monkeypatch):
 
     monkeypatch.setenv("PROMPT_GUARD_KEY_PATH", str(key_path))
     monkeypatch.setenv("PROMPT_GUARD_DB_PATH", str(db_path))
+    monkeypatch.setenv("PROMPTSAFE_ALLOWED_HOSTS", "testserver")  # TestClient default Host
 
     encryption._cached_fernet = None
     encryption._cached_key_path = None
@@ -282,7 +285,7 @@ class TestFastAPIEndpointResilience:
 
     def test_analyze_malformed_json_and_types(self, isolated_env):
         """Send malformed JSON, missing fields, and type violations to /api/analyze."""
-        client = TestClient(app)
+        client = TestClient(app, headers=CLIENT_HEADERS)
 
         # 1. Missing required field 'prompt'
         res = client.post("/api/analyze", json={"site": "chatgpt.com"})
@@ -306,7 +309,7 @@ class TestFastAPIEndpointResilience:
 
     def test_log_malformed_json_and_validation(self, isolated_env):
         """Send malformed payloads and invalid bounds to /api/log."""
-        client = TestClient(app)
+        client = TestClient(app, headers=CLIENT_HEADERS)
 
         # 1. Missing required 'site'
         res = client.post("/api/log", json={"action": "BLOCKED"})
@@ -325,11 +328,15 @@ class TestFastAPIEndpointResilience:
         assert res.status_code == 422
 
     def test_analyze_extreme_payload_performance(self, isolated_env):
-        """Send 500KB text payload with repeating patterns to /api/analyze."""
-        client = TestClient(app)
-        # 500,000 characters of clean text + 1 embedded TCKN
-        large_clean_prefix = "Bu bir test metnidir. Güvenlik analiz motorunu test ediyoruz. " * 8000
+        """Payloads over the 100k char limit are rejected (422); just under it is analyzed."""
+        client = TestClient(app, headers=CLIENT_HEADERS)
+        too_big = "Bu bir test metnidir. Güvenlik analiz motorunu test ediyoruz. " * 8000 * 2
+        assert client.post("/api/analyze", json={"prompt": too_big, "site": "chatgpt.com"}).status_code == 422
+
+        # ~95,000 characters of clean text + 1 embedded TCKN
+        large_clean_prefix = "Bu bir test metnidir. Güvenlik analiz motorunu test ediyoruz. " * 780
         prompt_with_tckn = large_clean_prefix + " TCKN: 10000000146 " + large_clean_prefix
+        assert len(prompt_with_tckn) < 100_000
 
         res = client.post("/api/analyze", json={"prompt": prompt_with_tckn, "site": "chatgpt.com"})
         assert res.status_code == 200
@@ -341,7 +348,7 @@ class TestFastAPIEndpointResilience:
 
     def test_xss_and_html_injection_in_dashboard(self, isolated_env):
         """Verify that HTML/XSS injection payloads in prompts are properly escaped or handled."""
-        client = TestClient(app)
+        client = TestClient(app, headers=CLIENT_HEADERS)
         xss_payload = "<script>alert('XSS_AUDIT_EXPLOIT')</script><img src=x onerror=alert(1)>"
 
         res_log = client.post("/api/log", json={
@@ -363,13 +370,12 @@ class TestFastAPIEndpointResilience:
 
     def test_api_incidents_pagination_boundaries(self, isolated_env):
         """Test boundary limits on /api/incidents pagination parameters."""
-        client = TestClient(app)
+        client = TestClient(app, headers=CLIENT_HEADERS)
 
-        # Negative or zero limit/offset
-        res = client.get("/api/incidents?limit=0&offset=0")
-        assert res.status_code == 200
-        assert isinstance(res.json(), list)
+        # Out-of-range limit/offset are rejected (422); valid bounds pass
+        for bad in ("limit=0", "limit=501", "limit=-1", "offset=-1", "offset=1000000001"):
+            assert client.get(f"/api/incidents?{bad}").status_code == 422
 
-        res = client.get("/api/incidents?limit=1000&offset=500")
+        res = client.get("/api/incidents?limit=500&offset=500")
         assert res.status_code == 200
         assert isinstance(res.json(), list)

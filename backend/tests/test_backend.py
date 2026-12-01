@@ -19,8 +19,10 @@ from fastapi.testclient import TestClient
 
 import encryption
 import database
-from main import app
+from main import app, CLIENT_HEADER, CLIENT_HEADER_VALUE
 from version import __version__
+
+CLIENT_HEADERS = {CLIENT_HEADER: CLIENT_HEADER_VALUE}
 
 
 @pytest.fixture
@@ -31,6 +33,7 @@ def temp_environment(tmp_path, monkeypatch):
 
     monkeypatch.setenv("PROMPT_GUARD_KEY_PATH", str(key_file))
     monkeypatch.setenv("PROMPT_GUARD_DB_PATH", str(db_file))
+    monkeypatch.setenv("PROMPTSAFE_ALLOWED_HOSTS", "testserver")  # TestClient default Host
 
     # Clear cached fernet instance
     encryption._cached_fernet = None
@@ -169,7 +172,7 @@ class TestFastAPIServerEndpoints:
     """Integration test suite for FastAPI REST API and Dashboard."""
 
     def test_health_check(self, temp_environment):
-        client = TestClient(app)
+        client = TestClient(app, headers=CLIENT_HEADERS)
         res = client.get("/api/health")
         assert res.status_code == 200
         data = res.json()
@@ -177,7 +180,7 @@ class TestFastAPIServerEndpoints:
         assert data["version"] == __version__
 
     def test_policies_endpoint(self, temp_environment):
-        client = TestClient(app)
+        client = TestClient(app, headers=CLIENT_HEADERS)
         res = client.get("/api/policies")
         assert res.status_code == 200
         data = res.json()
@@ -189,7 +192,7 @@ class TestFastAPIServerEndpoints:
         assert "API_KEY_RULE" in rule_ids
 
     def test_analyze_clean_prompt(self, temp_environment):
-        client = TestClient(app)
+        client = TestClient(app, headers=CLIENT_HEADERS)
         payload = {"prompt": "Bu tamamen zararsız bir prompt metnidir.", "site": "chatgpt.com"}
         res = client.post("/api/analyze", json=payload)
         assert res.status_code == 200
@@ -200,7 +203,7 @@ class TestFastAPIServerEndpoints:
         assert data["redacted_prompt"] is None
 
     def test_analyze_sensitive_prompt(self, temp_environment):
-        client = TestClient(app)
+        client = TestClient(app, headers=CLIENT_HEADERS)
         payload = {
             "prompt": "Müşteri TCKN 10000000146 ve OpenAI key sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
             "site": "chatgpt.com"
@@ -215,7 +218,7 @@ class TestFastAPIServerEndpoints:
         assert "[GİZLİ_ANAHTAR]" in data["redacted_prompt"]
 
     def test_log_incident_and_dashboard(self, temp_environment):
-        client = TestClient(app)
+        client = TestClient(app, headers=CLIENT_HEADERS)
         log_payload = {
             "site": "chatgpt.com",
             "original_prompt": "Test original prompt with sensitive data",
@@ -246,7 +249,7 @@ class TestFastAPIServerEndpoints:
         assert "REDACTED" in html
 
     def test_root_redirect(self, temp_environment):
-        client = TestClient(app, follow_redirects=False)
+        client = TestClient(app, headers=CLIENT_HEADERS, follow_redirects=False)
         res = client.get("/")
         assert res.status_code in [302, 307]
         assert res.headers["location"] == "/dashboard"
