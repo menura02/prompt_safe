@@ -1,6 +1,6 @@
 """
 PromptSafe - Encryption Module
-Provides AES-256 Fernet symmetric encryption and decryption for at-rest SQLite storage.
+Provides Fernet (AES-128-CBC + HMAC-SHA256) symmetric encryption and decryption for at-rest SQLite storage.
 """
 
 import os
@@ -23,17 +23,17 @@ def get_or_create_key(key_path: Optional[Union[str, Path]] = None) -> bytes:
     Retrieve existing Fernet key from disk or generate and persist a new one.
     Returns the 32-byte URL-safe base64-encoded key.
     """
-    path = Path(key_path) if key_path else Path(os.getenv("PROMPT_GUARD_KEY_PATH", DEFAULT_KEY_PATH))
+    path = Path(key_path) if key_path else Path(os.getenv("PROMPTSAFE_KEY_FILE", DEFAULT_KEY_PATH))
 
     if path.is_file():
+        key = path.read_bytes().strip()
         try:
-            key = path.read_bytes().strip()
-            if len(key) == 44:  # Fernet key is 32 raw bytes encoded into 44 base64 chars
-                return key
-            logger.warning(f"Existing key file at {path} has invalid length ({len(key)}). Regenerating key.")
-        except Exception as e:
-            logger.error(f"Failed to read encryption key file at {path}: {e}")
-            raise
+            Fernet(key)  # validates length (44 base64 chars = 32 raw bytes) and encoding
+        except ValueError as e:
+            # Never regenerate silently: a new key would make every stored log unreadable.
+            raise RuntimeError(f"Encryption key file {path} is corrupt; refusing to start. "
+                               f"Restore it from backup (do not delete it unless old logs are disposable).") from e
+        return key
 
     # Generate new key
     key = Fernet.generate_key()
@@ -58,7 +58,7 @@ def get_fernet(key_path: Optional[Union[str, Path]] = None) -> Fernet:
     Retrieve or initialize the cached Fernet cipher instance.
     """
     global _cached_fernet, _cached_key_path
-    target_path = Path(key_path) if key_path else Path(os.getenv("PROMPT_GUARD_KEY_PATH", DEFAULT_KEY_PATH))
+    target_path = Path(key_path) if key_path else Path(os.getenv("PROMPTSAFE_KEY_FILE", DEFAULT_KEY_PATH))
 
     if _cached_fernet is None or _cached_key_path != target_path:
         key = get_or_create_key(target_path)
@@ -70,7 +70,7 @@ def get_fernet(key_path: Optional[Union[str, Path]] = None) -> Fernet:
 
 def encrypt_text(plaintext: Optional[str], key_path: Optional[Union[str, Path]] = None) -> Optional[str]:
     """
-    Encrypt plaintext string using AES-256 Fernet.
+    Encrypt plaintext string using Fernet (AES-128-CBC + HMAC-SHA256).
     Handles None and empty strings gracefully.
     """
     if plaintext is None:
@@ -90,7 +90,7 @@ def encrypt_text(plaintext: Optional[str], key_path: Optional[Union[str, Path]] 
 
 def decrypt_text(encrypted: Optional[str], key_path: Optional[Union[str, Path]] = None) -> Optional[str]:
     """
-    Decrypt AES-256 Fernet encrypted base64 string.
+    Decrypt Fernet (AES-128-CBC + HMAC-SHA256) encrypted base64 string.
     Handles None, empty strings, and corrupted ciphertext tokens gracefully without crashing.
     """
     if encrypted is None:

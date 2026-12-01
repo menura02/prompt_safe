@@ -31,7 +31,7 @@ def temp_environment(tmp_path, monkeypatch):
     key_file = tmp_path / ".test_encryption_key"
     db_file = tmp_path / "test_promptsafe.db"
 
-    monkeypatch.setenv("PROMPT_GUARD_KEY_PATH", str(key_file))
+    monkeypatch.setenv("PROMPTSAFE_KEY_FILE", str(key_file))
     monkeypatch.setenv("PROMPT_GUARD_DB_PATH", str(db_file))
     monkeypatch.setenv("PROMPTSAFE_ALLOWED_HOSTS", "testserver")  # TestClient default Host
 
@@ -45,7 +45,7 @@ def temp_environment(tmp_path, monkeypatch):
 
 
 class TestEncryptionSubsystem:
-    """Tests for AES-256 Fernet encryption and decryption resilience."""
+    """Tests for Fernet encryption and decryption resilience."""
 
     def test_key_generation_and_persistence(self, temp_environment):
         key_file = temp_environment["key_file"]
@@ -93,7 +93,6 @@ class TestDatabaseAuditStore:
         
         inc_id = database.log_incident(
             site="chatgpt.com",
-            original_prompt=secret_prompt,
             violations=[{"type": "TCKN", "value_masked": "100***0146", "confidence": "HIGH"}],
             risk_score=0.85,
             action="JUSTIFIED",
@@ -106,13 +105,13 @@ class TestDatabaseAuditStore:
         # Verify raw database content to ensure encryption at rest
         conn = sqlite3.connect(str(db_file))
         cursor = conn.cursor()
-        cursor.execute("SELECT original_prompt, justification FROM incidents WHERE id = ?", (inc_id,))
-        raw_prompt, raw_justification = cursor.fetchone()
+        cursor.execute("SELECT redacted_prompt, justification FROM incidents WHERE id = ?", (inc_id,))
+        raw_redacted, raw_justification = cursor.fetchone()
         conn.close()
 
         # Raw DB fields MUST be encrypted and MUST NOT contain the plaintext
-        assert raw_prompt != secret_prompt
-        assert secret_prompt not in raw_prompt
+        assert raw_redacted != "Gizli TCKN: [GİZLİ_TCKN]"
+        assert "GİZLİ_TCKN" not in raw_redacted
         assert raw_justification != secret_justification
         assert secret_justification not in raw_justification
 
@@ -120,7 +119,8 @@ class TestDatabaseAuditStore:
         records = database.get_incidents(db_path=db_file)
         assert len(records) == 1
         assert records[0]["id"] == inc_id
-        assert records[0]["original_prompt"] == secret_prompt
+        assert records[0]["redacted_prompt"] == "Gizli TCKN: [GİZLİ_TCKN]"
+        assert "original_prompt" not in records[0]
         assert records[0]["justification"] == secret_justification
         assert records[0]["site"] == "chatgpt.com"
         assert records[0]["action"] == "JUSTIFIED"
@@ -132,7 +132,6 @@ class TestDatabaseAuditStore:
         # Insert multiple incidents
         database.log_incident(
             site="chatgpt.com",
-            original_prompt="Test 1",
             violations=[{"type": "TCKN"}],
             risk_score=0.85,
             action="BLOCKED",
@@ -140,7 +139,6 @@ class TestDatabaseAuditStore:
         )
         database.log_incident(
             site="claude.ai",
-            original_prompt="Test 2",
             violations=[{"type": "CREDIT_CARD"}, {"type": "API_KEY"}],
             risk_score=0.95,
             action="REDACTED",
@@ -148,7 +146,6 @@ class TestDatabaseAuditStore:
         )
         database.log_incident(
             site="gemini.google.com",
-            original_prompt="Test 3",
             violations=[{"type": "TCKN"}],
             risk_score=0.85,
             action="JUSTIFIED",

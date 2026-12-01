@@ -4,6 +4,7 @@ Provides REST API endpoints, request guards (Host allowlist + client header), Py
 DLP analyzer orchestration, SQLite audit logging, and Jinja2 incident dashboard.
 """
 
+import hashlib
 import logging
 import os
 from datetime import datetime
@@ -151,8 +152,12 @@ class AnalyzeResponse(BaseModel):
 
 
 class IncidentLogRequest(BaseModel):
+    # Older extension builds still send original_prompt: it is accepted only so the server can
+    # hash it (SHA-256) and is never stored. Any other unknown field is ignored.
+    model_config = {"extra": "ignore"}
+
     site: Text(255) = Field(..., description="Target site domain")
-    original_prompt: Optional[Text(100_000)] = Field(default="", description="Original user prompt before action")
+    original_prompt: Optional[Text(100_000)] = Field(default=None, description="Deprecated: hashed, never stored")
     violations: List[ViolationItem] = Field(default_factory=list, max_length=100, description="Violation metadata array")
     risk_score: float = Field(default=0.0, ge=0.0, le=1.0, description="Calculated risk score")
     action: Literal["BLOCKED", "REDACTED", "JUSTIFIED", "CANCELLED"] = Field(..., description="Action taken")
@@ -266,12 +271,17 @@ async def log_incident_endpoint(payload: IncidentLogRequest):
     """
     Persists incident audit log with Fernet field-level encryption for sensitive fields.
     The server records its own timestamp; the client's one is only validated.
+    The raw prompt is not stored: if the client sends it, only its SHA-256 is kept.
     """
     try:
+        prompt_sha256 = (
+            hashlib.sha256(payload.original_prompt.encode("utf-8")).hexdigest()
+            if payload.original_prompt else None
+        )
         incident_id = database.log_incident(
             site=payload.site,
-            original_prompt=payload.original_prompt,
-            violations=[v.model_dump() for v in payload.violations],
+            prompt_sha256=prompt_sha256,
+            violations=[v.model_dump(exclude={"context_keywords"}) for v in payload.violations],
             risk_score=payload.risk_score,
             action=payload.action,
             justification=payload.justification,

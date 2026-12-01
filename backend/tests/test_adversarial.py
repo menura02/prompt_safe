@@ -41,7 +41,7 @@ def isolated_env(tmp_path, monkeypatch):
     key_path = tmp_path / "adv_key.key"
     db_path = tmp_path / "adv_promptsafe.db"
 
-    monkeypatch.setenv("PROMPT_GUARD_KEY_PATH", str(key_path))
+    monkeypatch.setenv("PROMPTSAFE_KEY_FILE", str(key_path))
     monkeypatch.setenv("PROMPT_GUARD_DB_PATH", str(db_path))
     monkeypatch.setenv("PROMPTSAFE_ALLOWED_HOSTS", "testserver")  # TestClient default Host
 
@@ -57,19 +57,19 @@ def isolated_env(tmp_path, monkeypatch):
 # 1. CRYPTOGRAPHIC INTEGRITY & EDGE CASES
 # =============================================================================
 class TestCryptographicIntegrity:
-    """Stress testing AES-256 Fernet cryptographic integrity and error handling."""
+    """Stress testing Fernet cryptographic integrity and error handling."""
 
     def test_corrupted_key_length_regeneration(self, isolated_env):
-        """Verify that keys with invalid length trigger safe regeneration."""
+        """Corrupt key files stop startup (RuntimeError) and are never overwritten."""
         key_path = isolated_env["key_path"]
 
         # Write invalid length keys (0 bytes, 10 bytes, 43 bytes, 100 bytes)
         invalid_lengths = [b"", b"short", b"A" * 43, b"B" * 100]
         for invalid_key in invalid_lengths:
             key_path.write_bytes(invalid_key)
-            new_key = encryption.get_or_create_key(key_path)
-            assert len(new_key) == 44
-            assert Fernet(new_key) is not None
+            with pytest.raises(RuntimeError):
+                encryption.get_or_create_key(key_path)
+            assert key_path.read_bytes() == invalid_key  # not silently regenerated
 
     def test_tampered_ciphertext_hmac_failure(self, isolated_env):
         """Verify that tampering with any byte of ciphertext is caught without crashing."""
@@ -145,7 +145,6 @@ class TestDatabaseConcurrencyAndResilience:
             try:
                 inc_id = database.log_incident(
                     site=f"worker-{thread_idx}.ai",
-                    original_prompt=f"Prompt from thread {thread_idx} with TCKN 10000000146",
                     violations=[{"type": "TCKN", "thread": thread_idx}],
                     risk_score=0.85,
                     action="BLOCKED" if thread_idx % 2 == 0 else "REDACTED",
@@ -186,7 +185,6 @@ class TestDatabaseConcurrencyAndResilience:
             try:
                 database.log_incident(
                     site="chatgpt.com",
-                    original_prompt=f"Concurrent prompt {idx}",
                     violations=[{"type": "API_KEY"}],
                     risk_score=0.90,
                     action="JUSTIFIED",
@@ -230,7 +228,6 @@ class TestDatabaseConcurrencyAndResilience:
         for payload in sql_injections:
             inc_id = database.log_incident(
                 site=payload,
-                original_prompt=f"Prompt with attack: {payload}",
                 violations=[{"type": payload}],
                 risk_score=0.99,
                 action=payload,
@@ -260,8 +257,8 @@ class TestDatabaseConcurrencyAndResilience:
         conn = sqlite3.connect(str(db_path))
         conn.execute(
             """
-            INSERT INTO incidents (timestamp, site, original_prompt, violations, risk_score, action)
-            VALUES ('2026-08-22T00:00:00Z', 'test.com', 'enc_blob', '{invalid_json: true, missing_quotes}', 0.8, 'BLOCKED');
+            INSERT INTO incidents (timestamp, site, violations, risk_score, action)
+            VALUES ('2026-08-22T00:00:00Z', 'test.com', '{invalid_json: true, missing_quotes}', 0.8, 'BLOCKED');
             """
         )
         conn.commit()

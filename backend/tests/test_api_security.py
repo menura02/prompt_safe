@@ -21,7 +21,7 @@ HEADERS = {CLIENT_HEADER: CLIENT_HEADER_VALUE}
 
 @pytest.fixture
 def client(tmp_path, monkeypatch):
-    monkeypatch.setenv("PROMPT_GUARD_KEY_PATH", str(tmp_path / "key"))
+    monkeypatch.setenv("PROMPTSAFE_KEY_FILE", str(tmp_path / "key"))
     monkeypatch.setenv("PROMPT_GUARD_DB_PATH", str(tmp_path / "t.db"))
     monkeypatch.setenv("PROMPTSAFE_ALLOWED_HOSTS", "testserver")
     encryption._cached_fernet = None
@@ -158,3 +158,82 @@ class TestHardening:
     def test_policies_do_not_claim_secret_detection(self, client):
         text = str(client.get("/api/policies").json())
         assert "Secret" not in text
+
+
+class TestNoRawPromptStorage:
+    TCKN_PROMPT = "Musteri TCKN 10000000146 bilgisi"
+
+    def _post_legacy_log(self, client):
+        # Old extension build: still sends original_prompt (+ an unknown field)
+        return client.post("/api/log", json=valid_log(
+            original_prompt=self.TCKN_PROMPT, redacted_prompt="Musteri TCKN [GİZLİ_TCKN] bilgisi",
+            unknown_field="x"))
+
+    def test_raw_prompt_absent_from_db_file(self, client, tmp_path):
+        import sqlite3
+        assert self._post_legacy_log(client).status_code == 200
+        conn = sqlite3.connect(str(tmp_path / "t.db"))
+        cols = [r[1] for r in conn.execute("PRAGMA table_info(incidents)")]
+        assert "original_prompt" not in cols
+        conn.close()
+        for f in tmp_path.glob("t.db*"):  # db, -wal, -shm
+            raw = f.read_bytes()
+            assert b"10000000146" not in raw
+            assert self.TCKN_PROMPT.encode() not in raw
+
+    def test_hash_stored_and_redacted_encrypted(self, client, tmp_path):
+        import hashlib, sqlite3
+        self._post_legacy_log(client)
+        rec = database.get_incidents()[0]
+        assert rec["prompt_sha256"] == hashlib.sha256(self.TCKN_PROMPT.encode()).hexdigest()
+        assert rec["redacted_prompt"] == "Musteri TCKN [GİZLİ_TCKN] bilgisi"
+        assert "original_prompt" not in rec
+        conn = sqlite3.connect(str(tmp_path / "t.db"))
+        raw = conn.execute("SELECT redacted_prompt FROM incidents").fetchone()[0]
+        conn.close()
+        assert "GİZLİ_TCKN" not in raw
+        assert self.TCKN_PROMPT not in client.get("/api/incidents").text
+        assert self.TCKN_PROMPT not in client.get("/dashboard").text
+
+    def test_no_prompt_means_null_hash(self, client):
+        assert client.post("/api/log", json=valid_log()).status_code == 200
+        assert database.get_incidents()[0]["prompt_sha256"] is None
+
+    def test_legacy_db_is_migrated(self, tmp_path):
+        import sqlite3
+        db = tmp_path / "old.db"
+        conn = sqlite3.connect(str(db))
+        conn.execute("""CREATE TABLE incidents (id INTEGER PRIMARY KEY AUTOINCREMENT, timestamp TEXT NOT NULL,
+            site TEXT NOT NULL, original_prompt TEXT, violations TEXT, risk_score REAL NOT NULL,
+            action TEXT NOT NULL, justification TEXT, redacted_prompt TEXT)""")
+        conn.execute("INSERT INTO incidents (timestamp, site, original_prompt, risk_score, action) "
+                     "VALUES ('2026-01-01', 'a.com', 'OLD-CIPHERTEXT-MARKER', 0.5, 'BLOCKED')")
+        conn.commit()
+        conn.close()
+        database.init_db(db)
+        conn = sqlite3.connect(str(db))
+        assert "original_prompt" not in [r[1] for r in conn.execute("PRAGMA table_info(incidents)")]
+        assert conn.execute("SELECT COUNT(*) FROM incidents").fetchone()[0] == 1
+        conn.close()
+        assert b"OLD-CIPHERTEXT-MARKER" not in db.read_bytes()
+
+
+class TestKeyFile:
+    def test_corrupt_key_file_stops_startup(self, tmp_path, monkeypatch):
+        key = tmp_path / "bad.key"
+        key.write_bytes(b"not-a-fernet-key")
+        monkeypatch.setenv("PROMPTSAFE_KEY_FILE", str(key))
+        encryption._cached_fernet = None
+        encryption._cached_key_path = None
+        with pytest.raises(RuntimeError):
+            encryption.get_or_create_key()
+        with pytest.raises(RuntimeError):
+            with TestClient(app):  # lifespan runs get_or_create_key()
+                pass
+        assert key.read_bytes() == b"not-a-fernet-key"
+
+    def test_key_file_env_var_is_used(self, tmp_path, monkeypatch):
+        key = tmp_path / "custom.key"
+        monkeypatch.setenv("PROMPTSAFE_KEY_FILE", str(key))
+        encryption.get_or_create_key()
+        assert key.is_file()
