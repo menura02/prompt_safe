@@ -4,6 +4,34 @@ All notable changes to PromptSafe are documented here. The project follows
 [Semantic Versioning](https://semver.org/). It is a proof of concept and stays
 on 0.x: minor bumps may contain breaking changes.
 
+## [0.13.0]
+
+### Added
+- Detection of TR IBAN (mod-97), JWT, PEM private keys and more API key formats
+  (AWS ASIA and contextual secret key, OpenAI service/admin keys, Anthropic,
+  GitHub fine-grained tokens, Slack, Stripe).
+- Unicode normalization before detection (full-width and other Unicode digits,
+  zero-width and soft-hyphen characters); masks are mapped back to the original text.
+- Independent holdout eval set (94 prompts) written without access to the
+  analyzer; CI gates it at 0.9. Holdout precision / recall: 0.875 / 0.444 -> 0.968 / 0.968.
+
+### Fixed
+- Card numbers preceded by another number (`2024 4111 1111 1111 1111`) were missed;
+  candidates are now checked on group-aligned windows with Luhn + brand prefix and length.
+- Order, invoice and timestamp numbers that happened to pass Luhn were blocked as cards.
+- Spaced, dashed or dotted TCKNs and TCKNs glued to letters were missed.
+- A key glued to other text (`AKIA..._prod`) was not detected at all; Google keys left a tail unmasked.
+- Extension showed IBAN / JWT / private-key findings as "T.C. Kimlik No"; it now writes
+  into rich editors via `execCommand('insertText')`, compares approved and sent text
+  exactly, and treats a response without `blocked: false` as blocked.
+- The unsalted SHA-256 of the prompt was removed from the audit log (short prompts can be brute-forced).
+- Key file is created with `O_CREAT|O_EXCL` and mode 0600 (race-free across processes).
+- PEM detection was quadratic on repeated BEGIN lines.
+
+### Changed
+- Analyzer rewritten as plain functions instead of detector classes.
+- `/api/policies` describes all detected types.
+
 ## [0.12.0]
 
 ### Added

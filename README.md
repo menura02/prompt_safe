@@ -1,4 +1,4 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.12.0)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.13.0)
 
 [![CI](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml/badge.svg)](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -139,7 +139,7 @@ sequenceDiagram
    - The security warning modal is injected into a **closed Shadow Root** (`element.attachShadow({ mode: 'closed' })`). This keeps host website styles from altering the modal appearance and makes it harder for page scripts to reach the modal's DOM or button events; it is a hardening measure, not a hard security boundary.
 
 5. **Field-Level At-Rest Encryption (Fernet)**:
-   - **Data minimization:** the raw prompt is never stored. The audit log keeps the masked violations, the redacted prompt, the business justification and a SHA-256 of the original prompt (to match a record against a known text without storing it).
+   - **Data minimization:** the raw prompt is never stored. The audit log keeps the masked violations, the redacted prompt, and the business justification. (An unsalted hash was tried and removed: short prompts such as "TCKN: ..." can be brute-forced from it.)
    - The redacted prompt and justification are encrypted in SQLite with **Fernet (AES-128-CBC + HMAC-SHA256 authentication)**. A corrupt key file stops the service instead of silently creating a new key (which would make old records unreadable).
    - A copy of the database file alone does not reveal prompts or justifications; note that the encryption key currently lives on the same machine as the DB (see [Known Limitations](#-known-limitations--bilinen-sınırlar)).
 
@@ -171,6 +171,8 @@ promptsafe/
 │   ├── version.py                  # Single-source version string
 │   └── tests/
 │       ├── test_analyzer.py        # Unit tests for DLP detection algorithms & edge cases
+│       ├── test_detection.py       # Evasion, new secret types, performance, eval regression
+│       ├── test_api_security.py    # Host/header guards, schemas, no raw prompt at rest
 │       ├── test_backend.py         # Integration tests for endpoints, DB & encryption
 │       └── test_adversarial.py     # Stress tests (concurrency, SQLi, XSS, fuzzing)
 ├── extension/
@@ -180,6 +182,11 @@ promptsafe/
 │   ├── styles.css                  # Scoped modal styles (pgrd- namespace)
 │   └── tests/
 │       └── *.test.js               # Node.js tests for Manifest V3, content scripts & fail-closed behavior
+├── eval/
+│   ├── dataset.jsonl               # Labeled synthetic eval set (154 prompts)
+│   ├── holdout.jsonl               # Independent holdout set (94 prompts, written blind to the analyzer)
+│   └── run_eval.py                 # Precision / recall report and CI gate
+├── .github/workflows/ci.yml        # CI: pytest (3.12, 3.13), eval gates, extension tests
 ├── docs/
 │   ├── ARCHITECTURE.md             # Interface contracts, feature inventory & milestones
 │   └── design/
@@ -252,7 +259,7 @@ promptsafe/
      ```bash
      curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
      ```
-   - Expected response: `{"status":"ok","version":"0.12.0"}`
+   - Expected response: `{"status":"ok","version":"0.13.0"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -267,7 +274,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.12.0`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.13.0`.
 
 ---
 
@@ -397,29 +404,39 @@ Open **[http://localhost:8000/dashboard](http://localhost:8000/dashboard)** in y
 - **Interactive Audit Incident Table**:
   - Chronological view of all intercepted events with timestamps, target AI platform, detected categories, and risk scores.
 - **Forensic Modal & On-The-Fly Decryption**:
-  - Clicking any incident row opens the forensic inspector modal, displaying the redacted prompt, the prompt hash and the business justification.
+  - Clicking any incident row opens the forensic inspector modal, displaying the redacted prompt and the business justification.
 
 ---
 
 ## 📏 Detection Quality
 
-Detection is measured on a labeled, fully synthetic dataset (`eval/dataset.jsonl`, 154 prompts:
-59 positive, 60 hard negatives such as phone, order and invoice numbers, 35 evasion attempts such as
-spaced digits, full-width digits and zero-width characters). Each prompt lists the categories it really contains;
-`eval/run_eval.py` compares that set with what the analyzer reports and computes precision / recall per category.
+Detected types: **TCKN** (mod-10/11 checksum), **payment cards** (Luhn + brand prefix and length; context keywords raise confidence),
+**TR IBAN** (mod-97), **API keys** (AWS, OpenAI, Anthropic, GitHub, Google, Slack, Stripe), **JWT**, **PEM private keys**.
+Text is normalized first (NFKC, full-width and other Unicode digits, zero-width characters removed) and masks are applied to the original text.
+
+Two fully synthetic, labeled datasets are used. Each prompt lists the categories it really contains; `eval/run_eval.py`
+compares that set with what the analyzer reports and computes precision / recall per category.
+
+- `eval/dataset.jsonl` (154 prompts: positives, hard negatives such as phone / order / invoice numbers, evasion attempts). Written by the same developer as the analyzer, so it is a regression set, not an unbiased score.
+- `eval/holdout.jsonl` (94 prompts) was written by a separate tester **without access to the analyzer or the first dataset** and frozen afterwards. Its misses are documented, not tuned away. This is the number to quote.
+
+| Overall (micro) | v0.9.1 analyzer | v0.13.0 analyzer |
+|---|---|---|
+| Holdout precision | 0.875 | **0.968** |
+| Holdout recall | 0.444 | **0.968** |
+| Internal set precision / recall | 0.788 / 0.414 | 1.000 / 1.000 |
+| Internal set false-positive rate on hard negatives | 16.7% | 0% |
+
+Remaining holdout errors: a TCKN and an IBAN split across lines at a non-group boundary (missed), and placeholder keys such as
+`AKIAXXXXXXXXXXXXXXXX` / `ghp_xxxx…` (flagged). One holdout row (dash-separated IBAN) was fixed by a code-review finding that
+reported the same gap independently.
 
 ```bash
-python eval/run_eval.py                 # print the report
-python eval/run_eval.py --out eval/RESULTS.md --min-recall 0.9 --min-precision 0.9   # CI gate
+python eval/run_eval.py                                   # internal set
+python eval/run_eval.py --dataset eval/holdout.jsonl      # independent holdout
 ```
 
-Baseline (v0.9.1 analyzer, `eval/BASELINE.md`):
-
-| | Precision | Recall | F1 |
-|---|---|---|---|
-| Overall (micro) | 0.788 | 0.414 | 0.543 |
-| Evasion prompts recall | | 0.111 | |
-| False-positive rate on hard negatives | 16.7% | | |
+CI fails if internal precision/recall drop below 0.97 or holdout below 0.9.
 
 ---
 
@@ -477,7 +494,8 @@ PromptSafe is a proof of concept and carries no compliance certification. The po
 
 - Detection is regex + checksum based (TCKN, Luhn, key patterns); there is no context understanding or ML/NER, so both false negatives and false positives occur.
 - File attachments, drag-and-drop, long pastes that the site converts to an attachment, and the message-edit flow are **not inspected**.
-- Site DOM selectors can break when ChatGPT, Claude or Gemini change their UI; interception may stop working until adapters are updated.
+- Site DOM selectors can break when ChatGPT, Claude or Gemini change their UI. If no selector matches, the page works normally and nothing is inspected (fail-open at the DOM level; fail-closed applies once a prompt is captured). Claude's send button is matched by its English `aria-label`, so a localized UI may let mouse clicks through (Enter is still captured).
+- The redaction path is tested against a simulated DOM; it has not yet been verified by hand in every site's real editor.
 - Other processes on the local machine can reach the `localhost` API (local malware is outside the threat model).
 - The encryption key lives on the same machine as the database, so an attacker with access to the host can decrypt the audit data.
 - The extension can be disabled or removed by the user; enforcement would require mandatory installation via enterprise browser policy.
