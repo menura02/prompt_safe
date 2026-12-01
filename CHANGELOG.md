@@ -4,6 +4,17 @@ All notable changes to PromptSafe are documented here. The project follows
 [Semantic Versioning](https://semver.org/). It is a proof of concept and stays
 on 0.x: minor bumps may contain breaking changes.
 
+## [0.11.0]
+
+### Security
+- The raw prompt is no longer stored, not even encrypted. The audit log keeps
+  masked violations, the encrypted redacted prompt and justification, and a
+  SHA-256 of the original prompt. Existing databases are migrated: the
+  `original_prompt` column is cleared, dropped and the file is vacuumed.
+- A corrupt or wrong-length key file now stops the service instead of silently
+  generating a new key and orphaning old records. Key path is configurable via
+  `PROMPTSAFE_KEY_FILE`.
+
 ## [0.10.0]
 
 Breaking: the extension and backend must be updated together (new required header).

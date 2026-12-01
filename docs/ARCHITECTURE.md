@@ -1,4 +1,4 @@
-# Project: PromptSafe (Shadow AI DLP PoC v0.10.0)
+# Project: PromptSafe (Shadow AI DLP PoC v0.11.0)
 
 ## Architecture
 Browser-based Shadow AI DLP extension with local FastAPI detection backend and Fernet-encrypted (AES-128-CBC + HMAC-SHA256) SQLite audit logging. Proof of concept: the audit log has no tamper-proofing or immutability guarantee (see README, Known Limitations).
@@ -25,7 +25,7 @@ Local Analysis Service (FastAPI @ localhost:8000)
 | 2 | Credit Card Detection & Luhn + Context Scoring | 13-19 digits regex + Luhn algorithm + contextual keyword proximity scoring (HIGH/MEDIUM confidence) | M1 | implementation_plan.md §4.2 |
 | 3 | API Key Detection | AWS, OpenAI, GitHub, Google API key regex patterns | M1 | implementation_plan.md §4.2 |
 | 4 | Prompt Redaction Engine | Masking sensitive findings with `[GİZLİ_TCKN]`, `[GİZLİ_KART]`, `[GİZLİ_ANAHTAR]` | M1 | implementation_plan.md §4.2 |
-| 5 | Fernet Encryption (AES-128-CBC + HMAC-SHA256) | At-rest field-level encryption for `original_prompt` and `justification` in SQLite | M1 | implementation_plan.md §4.2 |
+| 5 | Fernet Encryption (AES-128-CBC + HMAC-SHA256) | At-rest field-level encryption for `redacted_prompt` and `justification` in SQLite; the raw prompt is never stored (SHA-256 only) | M1 | implementation_plan.md §4.2 |
 | 6 | SQLite Audit Store | Incident logging schema and retrieval functions with on-the-fly decryption (no tamper-proofing) | M1 | implementation_plan.md §4.2 |
 | 7 | FastAPI Endpoints | `/api/health`, `/api/policies`, `/api/analyze`, `/api/log`, `/dashboard` | M1 | implementation_plan.md §4.2 |
 | 8 | Jinja2 Incident Dashboard | Minimal responsive single-page web UI showing incident stats and decrypted table | M1 | implementation_plan.md §4.2 |
@@ -51,7 +51,7 @@ Local Analysis Service (FastAPI @ localhost:8000)
   - Request: `{"prompt": string, "site": string, "timestamp": string (optional)}`
   - Response: `{"blocked": boolean, "risk_score": float, "violations": [{"type": string, "value_masked": string, "confidence": string, "context_keywords": string[]}], "redacted_prompt": string | null}`
 - `POST /api/log`
-  - Request: `{"site": string, "original_prompt": string, "violations": list, "risk_score": float, "action": "BLOCKED" | "REDACTED" | "JUSTIFIED" | "CANCELLED", "justification": string | null, "redacted_prompt": string | null, "timestamp": string (optional)}`
+  - Request: `{"site": string, "violations": [{type, value_masked, confidence, context_keywords}], "risk_score": float, "action": "BLOCKED" | "REDACTED" | "JUSTIFIED" | "CANCELLED", "justification": string | null, "redacted_prompt": string | null, "timestamp": string (optional)}`
   - Response: `{"status": "ok", "incident_id": int}`
 - `GET /api/health`
   - Response: `{"status": "ok", "version": "0.10.0"}`

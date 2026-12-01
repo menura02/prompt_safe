@@ -1,4 +1,4 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.10.0)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.11.0)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-brightgreen.svg)](https://www.python.org/)
@@ -137,7 +137,8 @@ sequenceDiagram
    - The security warning modal is injected into a **closed Shadow Root** (`element.attachShadow({ mode: 'closed' })`). This keeps host website styles from altering the modal appearance and makes it harder for page scripts to reach the modal's DOM or button events; it is a hardening measure, not a hard security boundary.
 
 5. **Field-Level At-Rest Encryption (Fernet)**:
-   - Sensitive audit fields (`original_prompt`, `justification`) stored in SQLite are encrypted using **Fernet (AES-128-CBC + HMAC-SHA256 authentication)**.
+   - **Data minimization:** the raw prompt is never stored. The audit log keeps the masked violations, the redacted prompt, the business justification and a SHA-256 of the original prompt (to match a record against a known text without storing it).
+   - The redacted prompt and justification are encrypted in SQLite with **Fernet (AES-128-CBC + HMAC-SHA256 authentication)**. A corrupt key file stops the service instead of silently creating a new key (which would make old records unreadable).
    - A copy of the database file alone does not reveal prompts or justifications; note that the encryption key currently lives on the same machine as the DB (see [Known Limitations](#-known-limitations--bilinen-sınırlar)).
 
 ---
@@ -249,7 +250,7 @@ promptsafe/
      ```bash
      curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
      ```
-   - Expected response: `{"status":"ok","version":"0.10.0"}`
+   - Expected response: `{"status":"ok","version":"0.11.0"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -264,7 +265,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.10.0`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.11.0`.
 
 ---
 
@@ -394,7 +395,7 @@ Open **[http://localhost:8000/dashboard](http://localhost:8000/dashboard)** in y
 - **Interactive Audit Incident Table**:
   - Chronological view of all intercepted events with timestamps, target AI platform, detected categories, and risk scores.
 - **Forensic Modal & On-The-Fly Decryption**:
-  - Clicking any incident row opens the forensic inspector modal, displaying decrypted prompts and business justifications in real-time.
+  - Clicking any incident row opens the forensic inspector modal, displaying the redacted prompt, the prompt hash and the business justification.
 
 ---
 
