@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 import analyzer
 import database
 import encryption
+from version import __version__
 
 # Configure logging
 logging.basicConfig(
@@ -62,7 +63,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="PromptSafe API",
     description="Enterprise Shadow AI DLP Detection, Audit & Incident Response Backend",
-    version="1.0.0",
+    version=__version__,
     lifespan=lifespan,
 )
 
@@ -129,7 +130,7 @@ class IncidentLogResponse(BaseModel):
 
 class HealthResponse(BaseModel):
     status: str = Field(default="ok")
-    version: str = Field(default="1.0.0")
+    version: str = Field(default=__version__)
 
 
 class PolicyRule(BaseModel):
@@ -160,7 +161,7 @@ async def get_health():
     """
     Health check endpoint for Chrome Extension service worker and monitoring.
     """
-    return HealthResponse(status="ok", version="1.0.0")
+    return HealthResponse(status="ok", version=__version__)
 
 
 @app.get("/api/policies", response_model=PoliciesResponse, tags=["Policies"])
@@ -258,7 +259,7 @@ async def serve_dashboard(request: Request):
             context={
                 "stats": stats,
                 "incidents": incidents,
-                "version": "1.0.0",
+                "version": __version__,
             }
         )
     except Exception as e:

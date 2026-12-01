@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 import encryption
 import database
 from main import app
+from version import __version__
 
 
 @pytest.fixture
@@ -173,7 +174,7 @@ class TestFastAPIServerEndpoints:
         assert res.status_code == 200
         data = res.json()
         assert data["status"] == "ok"
-        assert data["version"] == "1.0.0"
+        assert data["version"] == __version__
 
     def test_policies_endpoint(self, temp_environment):
         client = TestClient(app)

@@ -1,8 +1,8 @@
-# 🛡️ PromptSafe (Enterprise Shadow AI DLP PoC v0.9.0)
+# 🛡️ PromptSafe (Enterprise Shadow AI DLP PoC v0.9.1)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](https://fastapi.tiangolo.com/)
+[![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-brightgreen.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.128-009688.svg)](https://fastapi.tiangolo.com/)
 [![Chrome Extension: Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-informational.svg)](https://developer.chrome.com/docs/extensions/mv3/intro/)
 [![Security: AES--256--Fernet](https://img.shields.io/badge/Security-AES--256--Fernet-critical.svg)](#security-principles)
 
@@ -177,7 +177,7 @@ promptsafe/
 ## 🚀 Installation & Setup
 
 ### Prerequisites
-- **Python 3.10+** (Tested on Python 3.10, 3.11, 3.12, 3.13)
+- **Python 3.12+** (tested on 3.12, 3.13, 3.14)
 - **Node.js 18+** (For executing extension unit tests)
 - **Google Chrome** or any Chromium-based browser (Edge, Brave, Arc)
 
@@ -224,12 +224,12 @@ promptsafe/
    uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 
    # Option B: Run from project root
-   python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+   python -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload
    ```
 
 6. Confirm the Backend is running:
    - Open [http://localhost:8000/api/health](http://localhost:8000/api/health) in your browser.
-   - Expected response: `{"status": "ok", "version": "1.0.0"}`
+   - Expected response: `{"status": "ok", "version": "0.9.1"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -244,7 +244,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.9.0`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.9.1`.
 
 ---
 
@@ -388,19 +388,19 @@ Ensure your Python virtual environment is activated:
 
 ```bash
 # 1. Run DLP Detection Engine Unit Tests (TCKN, Luhn, API keys, Context scoring)
-pytest tests/test_analyzer.py -v
+pytest backend/tests/test_analyzer.py -v
 
 # 2. Run Backend & Subsystem Integration Tests (Endpoints, Encryption, SQLite)
-pytest tests/test_backend.py -v
+pytest backend/tests/test_backend.py -v
 
 # 3. Run Adversarial Stress Tests (120 concurrent threads, SQLi, XSS, fuzzing)
-pytest tests/test_adversarial.py -v
+pytest backend/tests/test_adversarial.py -v
 
 # 4. Run All Pytest Suites at once
-pytest tests/ -v
+pytest -v
 ```
 
-*(Note: Pytest tests can also be executed via `pytest backend/tests/test_analyzer.py` directly).*
+*(Run from the repository root; `pytest.ini` points pytest at `backend/tests`.)*
 
 ### Running Chrome Extension Tests (Node.js)
 
