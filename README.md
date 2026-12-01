@@ -1,4 +1,4 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.9.1)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.9.2)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-brightgreen.svg)](https://www.python.org/)
@@ -234,7 +234,7 @@ promptsafe/
 
 6. Confirm the Backend is running:
    - Open [http://localhost:8000/api/health](http://localhost:8000/api/health) in your browser.
-   - Expected response: `{"status": "ok", "version": "0.9.1"}`
+   - Expected response: `{"status": "ok", "version": "0.9.2"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -249,7 +249,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.9.1`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.9.2`.
 
 ---
 

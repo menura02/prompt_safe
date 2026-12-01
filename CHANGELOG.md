@@ -4,6 +4,17 @@ All notable changes to PromptSafe are documented here. The project follows
 [Semantic Versioning](https://semver.org/). It is a proof of concept and stays
 on 0.x: minor bumps may contain breaking changes.
 
+## [0.9.2]
+
+### Fixed (documentation)
+- Encryption was described as AES-256; Fernet uses AES-128-CBC with HMAC-SHA256.
+- Shadow DOM description contradicted the code; overstated compliance and
+  "enterprise-grade" claims were toned down to what the PoC actually does.
+- Google API key example had an invalid length.
+
+### Added
+- "Known Limitations" and "Towards production" sections in the README.
+
 ## [0.9.1]
 
 ### Fixed
