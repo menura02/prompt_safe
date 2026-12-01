@@ -1,4 +1,4 @@
-# Detection eval: current analyzer (154 rows)
+# Detection eval (154 rows)
 
 ## Per category
 

@@ -15,7 +15,6 @@ Pipeline:  normalize -> detect on normalized text -> resolve overlaps -> redact 
 
 import re
 import unicodedata
-from itertools import accumulate
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -72,9 +71,10 @@ def find_tckn(text: str) -> List[Match]:
 
 
 # --------------------------------------------------------------------------- payment cards
-# A run of digits joined by short separators (space, hyphen, dot); the _ML variant also allows one line break.
-_CARD_RUN_RE = re.compile(r"[0-9](?:[ .\-]{0,3}[0-9])*")
-_CARD_RUN_ML_RE = re.compile(r"[0-9](?:[ .\-]{0,3}(?:\r?\n[ .\-]{0,3})?[0-9])*")
+# A run of digits joined by short separators; the _ML variant also allows one line break.
+_SEP = r"[ .\-_/\t\u2010-\u2015]{0,3}"  # space . - _ / tab, hyphen/dash variants (no comma: number lists)
+_CARD_RUN_RE = re.compile(rf"[0-9](?:{_SEP}[0-9])*")
+_CARD_RUN_ML_RE = re.compile(rf"[0-9](?:{_SEP}(?:\r?\n{_SEP})?[0-9])*")
 _CARD_CONTEXT = ["kart", "card", "visa", "master", "amex", "cvv", "cvc",
                  "expiry", "son kullanma", "kredi", "banka", "numaram", "hesap"]
 
@@ -105,23 +105,14 @@ def brand_ok(d: str) -> bool:
 
 
 def _card_windows(positions: List[int], digits: str) -> List[Tuple[int, int]]:
-    """Valid (Luhn + brand) 13-19 digit windows of one digit run, longest first, non-overlapping.
+    """Valid 13-19 digit card windows of one digit run, longest first, non-overlapping.
 
-    A window must start and end at a separator boundary, so a lone 13-19 digit number is judged as a
-    whole; only runs of 20-40 contiguous-ish digits may be cut anywhere (e.g. "20244111..." glued prefix).
-    Luhn sums come from prefix sums (O(1) per window) so long digit blobs cannot blow up the runtime.
+    How it works: (1) list candidate windows [s, e) over the run's digits; a window must start and
+    end at a separator boundary (a lone 13-19 digit number is judged as a whole), except runs of
+    20-40 digits, which may be cut anywhere (e.g. glued "2024" + card). (2) keep a window only if
+    brand_ok (cheap prefix+length test) and then luhn_ok. (3) greedily take longest, leftmost first.
     """
     n = len(digits)
-    ds = [int(c) for c in digits]
-    # plain[q][j] / dbl[q][j]: sum over indices k < j with k % 2 == q of digit / of its Luhn-doubled value
-    two = [d * 2 - 9 if d > 4 else d * 2 for d in ds]
-    plain = [[0, *accumulate(d if k % 2 == q else 0 for k, d in enumerate(ds))] for q in (0, 1)]
-    dbl = [[0, *accumulate(d if k % 2 == q else 0 for k, d in enumerate(two))] for q in (0, 1)]
-
-    def luhn(s: int, e: int) -> bool:  # digit e-1 is plain, e-2 doubled, ...
-        q = (e - 1) % 2
-        return (plain[q][e] - plain[q][s] + dbl[1 - q][e] - dbl[1 - q][s]) % 10 == 0
-
     if 19 < n <= 40:
         pairs = [(s, s + w) for s in range(n) if digits[s] in "234569" for w in range(13, 20) if s + w <= n]
     else:
@@ -135,7 +126,7 @@ def _card_windows(positions: List[int], digits: str) -> List[Tuple[int, int]]:
                 if cuts[j] - s >= 13:
                     pairs.append((s, cuts[j]))
                 j += 1
-    valid = [(s, e) for s, e in pairs if luhn(s, e) and brand_ok(digits[s:e]) and set(digits[s:e]) != {"0"}]
+    valid = [(s, e) for s, e in pairs if brand_ok(digits[s:e]) and luhn_ok(digits[s:e])]
     chosen: List[Tuple[int, int]] = []
     used = [False] * n
     for s, e in sorted(valid, key=lambda w: (w[0] - w[1], w[0])):  # longest, then leftmost
@@ -175,7 +166,7 @@ def find_cards(text: str) -> List[Match]:
 
 
 # --------------------------------------------------------------------------- IBAN (TR)
-_IBAN_RE = re.compile(r"(?<![A-Za-z0-9])[Tt][Rr]\d{2}(?: ?\d{4}){5} ?\d{2}(?![0-9])")
+_IBAN_RE = re.compile(r"(?<![A-Za-z0-9])[Tt][Rr]\d{2}(?:[ -]?\d{4}){5}[ -]?\d{2}(?![0-9])")
 
 
 def iban_mod97_ok(iban: str) -> bool:
@@ -187,37 +178,38 @@ def iban_mod97_ok(iban: str) -> bool:
 def find_ibans(text: str) -> List[Match]:
     found = []
     for m in _IBAN_RE.finditer(text):
-        iban = m.group().replace(" ", "").upper()
+        iban = re.sub(r"[ -]", "", m.group()).upper()
         if iban_mod97_ok(iban):
             found.append(Match(m.start(), m.end(), "IBAN", "[GİZLİ_IBAN]", f"{iban[:4]}****{iban[-2:]}"))
     return found
 
 
 # --------------------------------------------------------------------------- API keys, JWT, PEM
-_L = r"(?<![A-Za-z0-9_-])"  # token left boundary: letters, digits, '_' and '-' belong to a token
-_R = r"(?![A-Za-z0-9_-])"   # token right boundary: nothing may trail, so no key tail can leak
+# Glued text must never hide a key: the match swallows adjacent token chars ('_' and '-' included), so
+# "AKIA..._prod" or "prodAKIA..." is redacted whole. Only "sk-" keys keep a strict left boundary
+# (too common inside words: "task-...").
+_L = r"(?<![A-Za-z0-9_-])"
+_T = r"[A-Za-z0-9_-]*"
+_G = _L + _T + "?"  # lazy: runs once per token, tries the key prefix at each position inside it
 
 # (violation type, regex, placeholder). If a pattern has a capture group only that group is redacted.
 PATTERNS: List[Tuple[str, "re.Pattern[str]", str]] = [
     (t, re.compile(rx), ph) for t, rx, ph in [
         # AWS access key id; secret key only next to its well-known name (40 chars alone is too ambiguous)
-        ("API_KEY", _L + r"(?:AKIA|ASIA)[0-9A-Z]{16}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _G + r"(?:AKIA|ASIA)[0-9A-Z]{16}" + _T, "[GİZLİ_ANAHTAR]"),
         ("API_KEY", r"(?i:aws_secret_access_key)\s*[=:]\s*[\"']?(?<![A-Za-z0-9/+=])([A-Za-z0-9/+=]{40})(?![A-Za-z0-9/+=])", "[GİZLİ_ANAHTAR]"),
         # OpenAI (project / service-account / admin, legacy 48-char) and Anthropic
-        ("API_KEY", _L + r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}" + _R, "[GİZLİ_ANAHTAR]"),
-        ("API_KEY", _L + r"sk-[A-Za-z0-9]{48}" + _R, "[GİZLİ_ANAHTAR]"),
-        ("API_KEY", _L + r"sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _L + r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}" + _T, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _L + r"sk-[A-Za-z0-9]{48}" + _T, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _L + r"sk-ant-[a-z0-9]+-[A-Za-z0-9_-]{20,}" + _T, "[GİZLİ_ANAHTAR]"),
         # GitHub, Google, Slack, Stripe
-        ("API_KEY", _L + r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}" + _R, "[GİZLİ_ANAHTAR]"),
-        ("API_KEY", _L + r"github_pat_[A-Za-z0-9_]{40,}" + _R, "[GİZLİ_ANAHTAR]"),
-        ("API_KEY", _L + r"AIza[0-9A-Za-z_-]{35}" + _R, "[GİZLİ_ANAHTAR]"),
-        ("API_KEY", _L + r"xox[baprs]-[A-Za-z0-9-]{10,}" + _R, "[GİZLİ_ANAHTAR]"),
-        ("API_KEY", _L + r"(?:sk|rk)_live_[A-Za-z0-9]{20,}" + _R, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _G + r"(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}" + _T, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _G + r"github_pat_[A-Za-z0-9_]{40,}" + _T, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _G + r"AIza[0-9A-Za-z_-]{35}" + _T, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _G + r"xox[baprs]-[A-Za-z0-9-]{10,}" + _T, "[GİZLİ_ANAHTAR]"),
+        ("API_KEY", _G + r"(?:sk|rk)_live_[A-Za-z0-9]{20,}" + _T, "[GİZLİ_ANAHTAR]"),
         # JWT: header.payload.signature, both JSON parts start with "eyJ" ('{"')
         ("JWT", _L + r"eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+", "[GİZLİ_JWT]"),
-        # PEM private key: whole block; without END line, the BEGIN line plus the base64 lines after it
-        ("PRIVATE_KEY", r"-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"
-                        r"|(?:\r?\n[A-Za-z0-9+/]{8,}={0,2}[ \t]*)*)", "[GİZLİ_ÖZEL_ANAHTAR]"),
     ]
 ]
 
@@ -228,8 +220,28 @@ def _mask_secret(kind: str, raw: str) -> str:
     return f"{raw[:4]}****{raw[-4:]}" if len(raw) > 8 else "****"
 
 
+_PEM_BEGIN_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
+_PEM_END_RE = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
+_PEM_BODY_RE = re.compile(r"(?:\r?\n[A-Za-z0-9+/]{8,}={0,2}[ \t]*)*")  # END missing: base64 lines after BEGIN
+
+
+def find_pem(text: str) -> List[Match]:
+    """BEGIN..first END as one block, else BEGIN plus its base64 lines. The END position is cached and
+    only re-searched once passed, so repeated BEGIN lines cost O(n) in total, not O(n^2)."""
+    found, end_m, last_end = [], None, 0
+    for b in _PEM_BEGIN_RE.finditer(text):
+        if b.start() < last_end:
+            continue
+        if end_m is not False and (end_m is None or end_m.start() < b.end()):
+            end_m = _PEM_END_RE.search(text, b.end()) or False
+        end = end_m.end() if end_m else _PEM_BODY_RE.match(text, b.end()).end()
+        last_end = end
+        found.append(Match(b.start(), end, "PRIVATE_KEY", "[GİZLİ_ÖZEL_ANAHTAR]", _mask_secret("PRIVATE_KEY", "")))
+    return found
+
+
 def find_secrets(text: str) -> List[Match]:
-    found = []
+    found = find_pem(text)
     for kind, rx, placeholder in PATTERNS:
         for m in rx.finditer(text):
             g = 1 if rx.groups else 0

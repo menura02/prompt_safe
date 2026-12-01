@@ -16,6 +16,7 @@ from analyzer import analyze_prompt, normalize
 
 TCKN = "10000000146"
 CARD = "4532015112830366"
+CARD_PARTS = [CARD[i:i + 4] for i in range(0, 16, 4)]
 RS = "aB3dE5gH7jK9mN1pQ3sT5vW7yZ"  # fixed filler, not a real secret
 
 
@@ -114,6 +115,18 @@ def test_card_evasions_detected(text):
     assert "CREDIT_CARD" in types(text)
 
 
+@pytest.mark.parametrize("sep", ["	", "/", "_", "‐", "‑", "‒", "–", "—", "―"])
+def test_card_extra_separators(sep):
+    text = "kart " + sep.join(CARD_PARTS)
+    res = analyze_prompt(text)
+    assert [v["type"] for v in res["violations"]] == ["CREDIT_CARD"]
+    assert res["redacted_prompt"] == "kart [GİZLİ_KART]"
+
+
+def test_card_comma_is_not_a_separator():
+    assert types("değerler 4532,0151,1283,0366") == []
+
+
 def test_card_inside_prefix_number_redacts_only_card():
     res = analyze_prompt("2024 4111 1111 1111 1111")
     assert res["redacted_prompt"] == "2024 [GİZLİ_KART]"
@@ -207,8 +220,18 @@ def test_api_key_negatives(text):
     assert types(text) == []
 
 
-def test_api_key_right_boundary_blocks_overlong_tail_forms():
-    assert types("AKIA" + "A" * 16 + "-suffix") == []
+@pytest.mark.parametrize("text,secret", [
+    ("AKIAIOSFODNN7EXAMPLE_prod", "AKIAIOSFODNN7EXAMPLE_prod"),
+    ("key:AKIAIOSFODNN7EXAMPLEabc", "AKIAIOSFODNN7EXAMPLEabc"),
+    ("ghp_" + "a1B2c3D4" * 4 + "wxyz-old", "ghp_" + "a1B2c3D4" * 4 + "wxyz-old"),
+    ("prodAKIAIOSFODNN7EXAMPLE", "prodAKIAIOSFODNN7EXAMPLE"),   # glued on the left: no leak either
+    ("old_ghp_" + "a1B2c3D4" * 4 + "wxyz", "old_ghp_" + "a1B2c3D4" * 4 + "wxyz"),
+])
+def test_api_key_glued_text_is_redacted_with_key(text, secret):
+    res = analyze_prompt(text)
+    assert res["blocked"] is True and [v["type"] for v in res["violations"]] == ["API_KEY"]
+    assert res["redacted_prompt"] == text.replace(secret, "[GİZLİ_ANAHTAR]")
+    assert not any(ch in res["redacted_prompt"] for ch in ("AKIA", "ghp_", "prod", "abc", "old"))
 
 
 # ------------------------------------------------------------------ PRIVATE_KEY / JWT / IBAN
@@ -254,6 +277,8 @@ IBAN = iban_tr("0006100519786457841326")
     f"IBAN: {IBAN}",
     "IBAN: " + " ".join([IBAN[:4], IBAN[4:8], IBAN[8:12], IBAN[12:16], IBAN[16:20], IBAN[20:24], IBAN[24:]]),
     f"iban {IBAN.lower()}",
+    "IBAN: " + "-".join([IBAN[:4], IBAN[4:8], IBAN[8:12], IBAN[12:16], IBAN[16:20], IBAN[20:24], IBAN[24:]]),
+    "IBAN: TR33-0006-1005-1978-6457-8413-26",
     f"IBAN: {IBAN[:2]}​{IBAN[2:]}",
     f"IBAN: {to_digits(IBAN, 0xFF10)}",
 ])
@@ -299,3 +324,19 @@ def test_eval_dataset_row_accuracy():
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     bad = [r["id"] for r in rows if set(types(r["text"])) != set(r["expected"])]
     assert len(bad) / len(rows) <= 0.05, f"mismatched rows: {bad}"
+
+
+def test_repeated_pem_begin_is_linear():
+    import time
+    for text in ["-----BEGIN PRIVATE KEY-----\n" * 4000, "-----BEGIN PRIVATE KEY----- " * 3600]:
+        t = time.perf_counter()
+        res = analyze_prompt(text)
+        assert time.perf_counter() - t < 0.3 and res["blocked"] is True
+
+
+@pytest.mark.parametrize("text", ["4 " * 50000, "4" * 100000, "4532015112830366 " * 6000])
+def test_card_worst_cases_stay_fast(text):
+    import time
+    t = time.perf_counter()
+    analyze_prompt(text)
+    assert time.perf_counter() - t < 2
