@@ -1,908 +1,404 @@
 /**
- * PromptSafe - extension tests: manifest, service worker broker, content script
- * site adapters (ChatGPT, Claude, Gemini), fail-closed logic, XSS escaping and
- * the user actions (Redact & Send, Justify & Send, Cancel).
+ * PromptSafe - content script tests: site adapters and selectors, the modal actions
+ * (Redact & Send, Justify & Send, Cancel), XSS escaping, audit-log-before-send,
+ * and the check-then-send race (the text must not change between analysis and send).
  * Run: node extension/tests/content.test.js
  */
 
-const fs = require('fs');
-const path = require('path');
-const vm = require('vm');
 const assert = require('assert');
+const vm = require('vm');
+const { read, sleep, settle, createRunner, loadContent, openSite, typeText, deferred } = require('./harness');
 
-let passedTests = 0;
-let failedTests = 0;
+const { section, test, done } = createRunner('Content script suite');
 
-function runTest(name, fn) {
-  try {
-    fn();
-    console.log(`  [PASS] ${name}`);
-    passedTests++;
-  } catch (err) {
-    console.error(`  [FAIL] ${name}:`, err.message);
-    failedTests++;
+const BLOCK = {
+  success: true,
+  data: {
+    blocked: true,
+    risk_score: 0.9,
+    violations: [{ type: 'TCKN', value_masked: '1234****901', confidence: 'HIGH', context_keywords: ['tc'] }],
+    redacted_prompt: 'Gizli [GİZLİ_TCKN]'
   }
-}
+};
+const ALLOW = { success: true, data: { blocked: false, risk_score: 0, violations: [] } };
+const LOGGED = { success: true, data: { incident_id: 1 } };
+const handlers = (analysis, log = LOGGED) => ({ CHECK_PROMPT: () => analysis, LOG_INCIDENT: () => log });
 
-async function runAsyncTest(name, fn) {
-  try {
-    await fn();
-    console.log(`  [PASS] ${name}`);
-    passedTests++;
-  } catch (err) {
-    console.error(`  [FAIL] ${name}:`, err.message);
-    failedTests++;
-  }
-}
+const JUSTIFICATION = 'Approved for Q3 tax audit analysis';
 
-console.log('=== Starting PromptSafe Extension Test Suite ===\n');
-
-// 1. MANIFEST V3 & FILE INTEGRITY TESTS
-console.log('--- 1. Manifest V3 & File Integrity Tests ---');
-
-const manifestPath = path.resolve(__dirname, '..', 'manifest.json');
-const backgroundPath = path.resolve(__dirname, '..', 'background.js');
-const contentPath = path.resolve(__dirname, '..', 'content.js');
-const stylesPath = path.resolve(__dirname, '..', 'styles.css');
-
-runTest('manifest.json exists and is valid JSON', () => {
-  assert.ok(fs.existsSync(manifestPath), 'manifest.json missing');
-  const raw = fs.readFileSync(manifestPath, 'utf8');
-  const manifest = JSON.parse(raw);
-  assert.strictEqual(manifest.manifest_version, 3, 'Must be Manifest V3');
-  assert.strictEqual(manifest.name, 'PromptSafe');
-  assert.ok(manifest.permissions.includes('storage'), 'Requires storage permission');
-  assert.strictEqual(manifest.background.service_worker, 'background.js', 'Service worker defined');
-  assert.ok(manifest.content_scripts.length > 0, 'Content scripts defined');
-  assert.ok(manifest.content_scripts[0].matches.includes('https://chatgpt.com/*'));
-  assert.ok(manifest.content_scripts[0].matches.includes('https://claude.ai/*'));
-  assert.ok(manifest.content_scripts[0].matches.includes('https://gemini.google.com/*'));
-  assert.strictEqual(manifest.content_scripts[0].run_at, 'document_idle');
-  assert.ok(manifest.web_accessible_resources.length > 0, 'Web accessible resources defined');
-});
-
-runTest('background.js and content.js pass syntax compilation', () => {
-  const bgCode = fs.readFileSync(backgroundPath, 'utf8');
-  const contentCode = fs.readFileSync(contentPath, 'utf8');
-  
-  assert.doesNotThrow(() => new vm.Script(bgCode), 'background.js has syntax errors');
-  assert.doesNotThrow(() => new vm.Script(contentCode), 'content.js has syntax errors');
-});
-
-runTest('styles.css contains scoped pgrd- namespace classes', () => {
-  assert.ok(fs.existsSync(stylesPath), 'styles.css missing');
-  const css = fs.readFileSync(stylesPath, 'utf8');
-  assert.ok(css.includes(':host'), 'Must include :host shadow styling');
-  assert.ok(css.includes('.pgrd-overlay'), 'Must include .pgrd-overlay');
-  assert.ok(css.includes('.pgrd-modal'), 'Must include .pgrd-modal');
-  assert.ok(css.includes('.pgrd-btn-mask'), 'Must include .pgrd-btn-mask');
-  assert.ok(css.includes('.pgrd-btn-justify'), 'Must include .pgrd-btn-justify');
-  assert.ok(css.includes('.pgrd-offline-banner'), 'Must include .pgrd-offline-banner');
-});
-
-// 2. BACKGROUND SERVICE WORKER BROKER TESTS
-console.log('\n--- 2. Background Service Worker Broker Tests ---');
-
-function createMockChromeStorage() {
-  const store = {};
-  return {
-    local: {
-      get: async (key) => {
-        if (typeof key === 'string') return { [key]: store[key] };
-        return store;
-      },
-      set: async (obj) => {
-        Object.assign(store, obj);
-      },
-      _store: store
-    }
-  };
+// Opens the justification box, types a reason and confirms.
+function justify(page, reason = JUSTIFICATION) {
+  const m = page.modal();
+  const button = m.getElementById('pgrd-btn-justify');
+  button.onclick(); // opens the box
+  m.getElementById('pgrd-justification-text').value = reason;
+  button.onclick(); // confirms
 }
 
 (async () => {
-  await runAsyncTest('CHECK_PROMPT success flow passes through broker', async () => {
-    const mockStorage = createMockChromeStorage();
-    let messageListener = null;
+  section('Files');
 
-    const mockChrome = {
-      runtime: {
-        onInstalled: { addListener: () => {} },
-        onStartup: { addListener: () => {} },
-        onMessage: {
-          addListener: (fn) => { messageListener = fn; }
-        }
-      },
-      storage: mockStorage
-    };
-
-    const mockFetch = async (url, options) => {
-      if (url.includes('/api/analyze')) {
-        const body = JSON.parse(options.body);
-        assert.strictEqual(body.prompt, 'Test Prompt with 12345678901');
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({
-            blocked: true,
-            risk_score: 0.85,
-            violations: [{ type: 'TCKN', value_masked: '1234****901', confidence: 'HIGH' }],
-            redacted_prompt: 'Test Prompt with [GİZLİ_TCKN]'
-          })
-        };
-      }
-      throw new Error(`Unhandled url: ${url}`);
-    };
-
-    const sandbox = {
-      chrome: mockChrome,
-      fetch: mockFetch,
-      console,
-      URL,
-      Date
-    };
-
-    const bgCode = fs.readFileSync(backgroundPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(bgCode, sandbox);
-
-    assert.ok(typeof messageListener === 'function', 'Listener registered');
-
-    let responseData = null;
-    const isAsync = messageListener(
-      { type: 'CHECK_PROMPT', prompt: 'Test Prompt with 12345678901', site: 'chatgpt.com' },
-      {},
-      (res) => { responseData = res; }
-    );
-
-    assert.strictEqual(isAsync, true, 'Must return true for async message handling');
-    // Wait for promise resolution
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    assert.ok(responseData, 'Response received');
-    assert.strictEqual(responseData.success, true);
-    assert.strictEqual(responseData.data.action, 'BLOCK');
-    assert.strictEqual(responseData.data.blocked, true);
-    assert.strictEqual(responseData.data.risk_score, 0.85);
-    assert.strictEqual(responseData.data.violations[0].type, 'TCKN');
+  await test('background.js and content.js compile; styles.css has the modal classes', () => {
+    new vm.Script(read('background.js'));
+    new vm.Script(read('content.js'));
+    const css = read('styles.css');
+    for (const c of [':host', '.pgrd-overlay', '.pgrd-modal', '.pgrd-btn-mask', '.pgrd-btn-justify', '.pgrd-offline-banner', '.pgrd-error-msg']) {
+      assert.ok(css.includes(c), `styles.css must include ${c}`);
+    }
   });
 
-  await runAsyncTest('Fail-Closed Fallback activates when backend is offline', async () => {
-    let messageListener = null;
-
-    const mockChrome = {
-      runtime: {
-        onInstalled: { addListener: () => {} },
-        onStartup: { addListener: () => {} },
-        onMessage: {
-          addListener: (fn) => { messageListener = fn; }
-        }
-      },
-      storage: createMockChromeStorage()
-    };
-
-    // Simulate backend connection refused
-    const mockFetch = async () => {
-      throw new Error('ECONNREFUSED: Connection refused at http://localhost:8000/api/analyze');
-    };
-
-    const sandbox = {
-      chrome: mockChrome,
-      fetch: mockFetch,
-      console: { log: () => {}, warn: () => {}, error: () => {} },
-      URL,
-      Date
-    };
-
-    const bgCode = fs.readFileSync(backgroundPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(bgCode, sandbox);
-
-    let responseData = null;
-    messageListener(
-      { type: 'CHECK_PROMPT', prompt: 'Secret corporate message', site: 'claude.ai' },
-      {},
-      (res) => { responseData = res; }
-    );
-
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    assert.ok(responseData, 'Response received');
-    assert.strictEqual(responseData.success, false, 'Success should be false on offline error');
-    assert.strictEqual(responseData.data.action, 'BLOCK', 'Must BLOCK on failure (Fail-Closed)');
-    assert.strictEqual(responseData.data.blocked, true);
-    assert.strictEqual(responseData.data.reason, 'SERVICE_UNAVAILABLE');
-    assert.strictEqual(responseData.data.risk_score, 1.0);
-    assert.strictEqual(responseData.data.violations[0].type, 'SERVICE_UNAVAILABLE');
+  await test('Old [PromptGuard] log prefix is gone', () => {
+    assert.ok(!read('content.js').includes('PromptGuard') && !read('background.js').includes('PromptGuard'));
   });
 
-  await runAsyncTest('LOG_INCIDENT passes audit record to /api/log', async () => {
-    let messageListener = null;
-    let loggedBody = null;
+  section('Interception and site adapters');
 
-    const mockChrome = {
-      runtime: {
-        onInstalled: { addListener: () => {} },
-        onStartup: { addListener: () => {} },
-        onMessage: { addListener: (fn) => { messageListener = fn; } }
-      },
-      storage: createMockChromeStorage()
-    };
-
-    const mockFetch = async (url, options) => {
-      if (url.includes('/api/log')) {
-        loggedBody = JSON.parse(options.body);
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ status: 'ok', incident_id: 42 })
-        };
-      }
-      throw new Error(`Unhandled url: ${url}`);
-    };
-
-    const sandbox = {
-      chrome: mockChrome,
-      fetch: mockFetch,
-      console,
-      URL,
-      Date
-    };
-
-    const bgCode = fs.readFileSync(backgroundPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(bgCode, sandbox);
-
-    let responseData = null;
-    messageListener(
-      {
-        type: 'LOG_INCIDENT',
-        data: {
-          site: 'gemini.google.com',
-          original_prompt: 'My API key is sk-12345',
-          violations: [{ type: 'API_KEY', value_masked: 'sk-****', confidence: 'HIGH' }],
-          risk_score: 0.95,
-          action: 'REDACTED',
-          redacted_prompt: 'My API key is [GİZLİ_ANAHTAR]'
-        }
-      },
-      {},
-      (res) => { responseData = res; }
-    );
-
-    await new Promise((resolve) => setTimeout(resolve, 50));
-
-    assert.ok(responseData && responseData.success);
-    assert.strictEqual(loggedBody.site, 'gemini.google.com');
-    assert.strictEqual(loggedBody.action, 'REDACTED');
-    assert.strictEqual(loggedBody.risk_score, 0.95);
-    assert.strictEqual(loggedBody.redacted_prompt, 'My API key is [GİZLİ_ANAHTAR]');
+  await test('ChatGPT: Enter in #prompt-textarea is held back and analyzed', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK), 'ChatGPT Prompt text');
+    const ev = p.key(p.editor);
+    assert.strictEqual(ev.defaultPrevented, true);
+    assert.strictEqual(ev.immediatePropagationStopped, true);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 1);
+    assert.strictEqual(p.ofType('CHECK_PROMPT')[0].prompt, 'ChatGPT Prompt text');
+    assert.ok(p.modal(), 'modal shown for a blocked prompt');
   });
 
-  // 3. SITE ADAPTERS & CONTENT SCRIPT DOM HOOKING TESTS
-  console.log('\n--- 3. Site Adapters & Content Script DOM Tests ---');
+  await test('ChatGPT: Redact & Send writes the text through the native textarea setter', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.strictEqual(p.editor.value, 'Gizli [GİZLİ_TCKN]');
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
 
-  // Build lightweight mock DOM sandbox
-  function createMockDOM(hostname = 'chatgpt.com') {
-    const listeners = {};
-    const elements = [];
+  await test('Claude: ProseMirror gets one <p> per redacted line, then the composer button is clicked', async () => {
+    const redacted = 'Redacted Line 1\nRedacted Line 2';
+    const p = openSite('claude', handlers({ ...BLOCK, data: { ...BLOCK.data, redacted_prompt: redacted } }));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.ok(p.editor.innerHTML.includes('<p>Redacted Line 1</p>'));
+    assert.ok(p.editor.innerHTML.includes('<p>Redacted Line 2</p>'));
+    const log = p.ofType('LOG_INCIDENT')[0].data;
+    assert.strictEqual(log.action, 'REDACTED');
+    assert.strictEqual(log.site, 'claude.ai');
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
 
-    class MockEvent {
-      constructor(type, init = {}) {
-        this.type = type;
-        this.bubbles = init.bubbles || false;
-        this.cancelable = init.cancelable || false;
-        this.defaultPrevented = false;
-        this.immediatePropagationStopped = false;
-        this.target = init.target || null;
-      }
-      preventDefault() { this.defaultPrevented = true; }
-      stopImmediatePropagation() { this.immediatePropagationStopped = true; }
+  await test('Gemini: .ql-editor is found and a click on the send button is intercepted', async () => {
+    const p = openSite('gemini', handlers(BLOCK), 'Gemini secret prompt');
+    const ev = p.click(p.send);
+    assert.strictEqual(ev.defaultPrevented, true);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT')[0].prompt, 'Gemini secret prompt');
+    assert.strictEqual(p.pageClicks.length, 0, 'the page never saw the click');
+  });
+
+  await test('Shift+Enter, IME composition and empty prompts are not analyzed', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK));
+    assert.strictEqual(p.key(p.editor, { shiftKey: true }).defaultPrevented, false);
+    assert.strictEqual(p.key(p.editor, { isComposing: true }).defaultPrevented, false);
+    typeText(p.editor, '  \n\t ');
+    p.key(p.editor);
+    await settle();
+    assert.strictEqual(p.sent.length, 0);
+  });
+
+  await test('Unsupported sites are left alone', async () => {
+    const p = loadContent('example.com', handlers(BLOCK));
+    const area = p.el('textarea', { text: 'x 12345678901' });
+    assert.strictEqual(p.key(area).defaultPrevented, false);
+  });
+
+  section('Selectors');
+
+  await test('Claude: the composer button is found despite a different label case', async () => {
+    const p = openSite('claude', handlers(BLOCK)); // label is "Send Message"
+    assert.strictEqual(p.click(p.send).defaultPrevented, true);
+  });
+
+  await test('Claude: sidebar buttons are never taken for the send button', async () => {
+    const p = loadContent('claude.ai', handlers(BLOCK));
+    const app = p.el('div');
+    const sidebar = p.el('aside', { parent: app });
+    const iconOnly = p.el('button', { parent: sidebar }); // sidebar toggle: just an svg
+    p.el('svg', { parent: iconOnly });
+    const sidebarSend = p.el('button', { attrs: { 'aria-label': 'Send message' }, parent: sidebar });
+    const form = p.el('fieldset', { parent: app });
+    const editor = p.el('div', { cls: 'ProseMirror', attrs: { contenteditable: 'true' }, text: 'Gizli 12345678901', parent: form });
+
+    // composer has no send button yet: nothing outside the composer may be picked up
+    assert.strictEqual(p.click(iconOnly).defaultPrevented, false);
+    assert.strictEqual(p.click(p.el('svg', { parent: iconOnly })).defaultPrevented, false);
+    assert.strictEqual(p.click(sidebarSend).defaultPrevented, false);
+
+    const send = p.el('button', { attrs: { 'aria-label': 'Send message' }, parent: form });
+    assert.strictEqual(p.click(iconOnly).defaultPrevented, false);
+    assert.strictEqual(p.click(sidebarSend).defaultPrevented, false);
+    assert.strictEqual(p.click(send).defaultPrevented, true);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT')[0].prompt, 'Gizli 12345678901');
+    assert.ok(editor);
+  });
+
+  await test('A generic contenteditable is not mistaken for the prompt editor', async () => {
+    for (const [site, build] of [
+      ['claude', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })],
+      ['gemini', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })],
+      ['chatgpt', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })]
+    ]) {
+      const p = openSite(site, handlers(BLOCK));
+      const other = build(p);
+      assert.strictEqual(p.key(other).defaultPrevented, false, `${site}: stray editable must not be intercepted`);
     }
+  });
 
-    class MockKeyboardEvent extends MockEvent {
-      constructor(type, init = {}) {
-        super(type, init);
-        this.key = init.key || '';
-        this.shiftKey = init.shiftKey || false;
-        this.ctrlKey = init.ctrlKey || false;
-        this.metaKey = init.metaKey || false;
-        this.isComposing = init.isComposing || false;
-      }
-    }
+  section('Modal');
 
-    class MockInputEvent extends MockEvent {
-      constructor(type, init = {}) {
-        super(type, init);
-        this.inputType = init.inputType || '';
-        this.data = init.data || '';
-      }
-    }
+  await test('The modal lives in a closed shadow root (not reachable from page scripts)', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK));
+    p.key(p.editor);
+    await settle();
+    const host = p.document.getElementById('pgrd-root');
+    assert.ok(host);
+    assert.strictEqual(host.shadowRoot, null);
+    assert.strictEqual(host._mode, 'closed');
+  });
 
-    class MockElement {
-      constructor(tagName, id = '', className = '') {
-        this.tagName = tagName.toUpperCase();
-        this.id = id;
-        this.className = className;
-        this.attributes = {};
-        this.style = {};
-        this.children = [];
-        this.parentNode = null;
-        this.value = '';
-        this.innerText = '';
-        this.innerHTML = '';
-        this.textContent = '';
-        this.offsetParent = {}; // visible
-        this.shadowRoot = null;
-        this.disabled = false;
-      }
-
-      setAttribute(k, v) { this.attributes[k] = String(v); }
-      getAttribute(k) { return this.attributes[k] || null; }
-      hasAttribute(k) { return k in this.attributes; }
-
-      appendChild(child) {
-        child.parentNode = this;
-        this.children.push(child);
-        return child;
-      }
-
-      remove() {
-        if (this.parentNode) {
-          const idx = this.parentNode.children.indexOf(this);
-          if (idx !== -1) this.parentNode.children.splice(idx, 1);
-          this.parentNode = null;
-        }
-      }
-
-      focus() {}
-      click() {
-        const ev = new MockEvent('click', { bubbles: true, cancelable: true, target: this });
-        this.dispatchEvent(ev);
-      }
-
-      attachShadow(options) {
-        this.shadowRoot = new MockShadowRoot(options);
-        return this.shadowRoot;
-      }
-
-      contains(target) {
-        if (!target) return false;
-        if (target === this) return true;
-        for (const c of this.children) {
-          if (c === target || (c.contains && c.contains(target))) return true;
-        }
-        return false;
-      }
-
-      dispatchEvent(event) {
-        event.target = event.target || this;
-        // Trigger capture listeners on document
-        if (listeners[event.type]) {
-          for (const l of listeners[event.type]) {
-            if (l.useCapture) {
-              l.fn(event);
-              if (event.immediatePropagationStopped) break;
-            }
-          }
-        }
-        // Bubble phase
-        if (!event.immediatePropagationStopped && listeners[event.type]) {
-          for (const l of listeners[event.type]) {
-            if (!l.useCapture) {
-              l.fn(event);
-              if (event.immediatePropagationStopped) break;
-            }
-          }
-        }
-        return !event.defaultPrevented;
-      }
-
-      querySelector(sel) {
-        return querySelectorInternal(this, sel);
-      }
-    }
-
-    class MockShadowRoot {
-      constructor(options) {
-        this.options = options;
-        this._innerHTML = '';
-        this.elementsById = {};
-      }
-
-      set innerHTML(val) {
-        this._innerHTML = val;
-        // Parse elements with id and style
-        const idRegex = /<([a-zA-Z0-9]+)[^>]*id=["']([^"']+)["'][^>]*>/g;
-        let match;
-        while ((match = idRegex.exec(val)) !== null) {
-          const tag = match[1];
-          const id = match[2];
-          const fullTag = match[0];
-          const el = new MockElement(tag, id);
-          const styleMatch = fullTag.match(/style=["']([^"']+)["']/);
-          if (styleMatch) {
-            const styleStr = styleMatch[1];
-            styleStr.split(';').forEach((decl) => {
-              const [k, v] = decl.split(':');
-              if (k && v) {
-                el.style[k.trim()] = v.trim();
-              }
-            });
-          }
-          this.elementsById[id] = el;
-        }
-      }
-      get innerHTML() {
-        return this._innerHTML;
-      }
-
-      getElementById(id) {
-        if (!this.elementsById[id]) {
-          this.elementsById[id] = new MockElement('div', id);
-        }
-        return this.elementsById[id];
-      }
-    }
-
-    function querySelectorInternal(root, sel) {
-      if (sel.startsWith('#')) {
-        const id = sel.substring(1);
-        return findRecursive(root, (el) => el.id === id);
-      }
-      if (sel.includes('[data-testid="send-button"]')) {
-        return findRecursive(root, (el) => el.getAttribute('data-testid') === 'send-button');
-      }
-      if (sel.includes('[aria-label="Send Message"]') || sel.includes('[aria-label="Send message"]')) {
-        return findRecursive(root, (el) => {
-          const aria = el.getAttribute('aria-label') || '';
-          return aria.toLowerCase().includes('send');
-        });
-      }
-      if (sel.includes('.ProseMirror')) {
-        return findRecursive(root, (el) => el.className && el.className.includes('ProseMirror'));
-      }
-      if (sel.includes('.ql-editor')) {
-        return findRecursive(root, (el) => el.className && el.className.includes('ql-editor'));
-      }
-      if (sel.includes('textarea')) {
-        return findRecursive(root, (el) => el.tagName === 'TEXTAREA');
-      }
-      if (sel.includes('div[contenteditable="true"]')) {
-        return findRecursive(root, (el) => el.tagName === 'DIV' && el.getAttribute('contenteditable') === 'true');
-      }
-      if (sel.includes('button')) {
-        return findRecursive(root, (el) => el.tagName === 'BUTTON');
-      }
-      return null;
-    }
-
-    function findRecursive(node, predicate) {
-      for (const child of node.children) {
-        if (predicate(child)) return child;
-        const found = findRecursive(child, predicate);
-        if (found) return found;
-      }
-      return null;
-    }
-
-    const documentElement = new MockElement('html');
-    const body = new MockElement('body');
-    documentElement.appendChild(body);
-
-    const mockDocument = {
-      documentElement,
-      body,
-      createElement: (tag) => new MockElement(tag),
-      getElementById: (id) => findRecursive(documentElement, (el) => el.id === id),
-      querySelector: (sel) => querySelectorInternal(documentElement, sel),
-      addEventListener: (type, fn, useCapture = false) => {
-        listeners[type] = listeners[type] || [];
-        listeners[type].push({ fn, useCapture });
+  await test('XSS: violation text and redacted preview are escaped', async () => {
+    const evil = {
+      success: true,
+      data: {
+        blocked: true,
+        risk_score: 0.9,
+        violations: [{ type: '<img src=x onerror=alert(1)>', value_masked: '<svg onload=alert(2)>' }],
+        redacted_prompt: '<script>alert(3)</script>'
       }
     };
+    const p = openSite('chatgpt', handlers(evil), '<script>alert("XSS")</script>');
+    p.key(p.editor);
+    await settle();
+    const html = p.modal().innerHTML;
+    assert.ok(!html.includes('<script>') && !html.includes('<svg onload=') && !html.includes('<img src=x'));
+    assert.ok(html.includes('&lt;script&gt;'));
+  });
 
-    const mockWindow = {
-      location: { hostname },
-      HTMLTextAreaElement: { prototype: { value: '' } },
-      HTMLInputElement: { prototype: { value: '' } },
-      setTimeout: (fn, ms) => setTimeout(fn, ms),
-      clearTimeout: (id) => clearTimeout(id),
-      Event: MockEvent,
-      KeyboardEvent: MockKeyboardEvent,
-      InputEvent: MockInputEvent
-    };
+  await test('Offline modal offers no Redact/Justify; nothing is sent', async () => {
+    for (const reply of [undefined, { success: false, data: { blocked: true, reason: 'SERVICE_UNAVAILABLE', violations: [{ type: 'SERVICE_UNAVAILABLE' }] } }]) {
+      const p = openSite('claude', { CHECK_PROMPT: () => reply });
+      p.key(p.editor);
+      await settle();
+      const m = p.modal();
+      assert.ok(m, 'fail-closed modal shown');
+      assert.strictEqual(m.getElementById('pgrd-btn-mask'), null);
+      assert.strictEqual(m.getElementById('pgrd-btn-justify'), null);
+      assert.ok(m.getElementById('pgrd-btn-cancel'));
+      assert.strictEqual(p.pageClicks.length, 0);
+    }
+  });
 
-    return {
-      window: mockWindow,
-      document: mockDocument,
-      MockElement,
-      MockEvent,
-      MockKeyboardEvent,
-      MockInputEvent
-    };
-  }
+  await test('Redact & Send is not offered when the backend sent no redacted text', async () => {
+    const p = openSite('gemini', handlers({ success: true, data: { ...BLOCK.data, redacted_prompt: null } }));
+    p.click(p.send);
+    await settle();
+    assert.strictEqual(p.modal().getElementById('pgrd-btn-mask'), null);
+    assert.ok(p.modal().getElementById('pgrd-btn-justify'));
+  });
 
-  runTest('ChatGPT Adapter: detects #prompt-textarea and sets value via prototype descriptor', () => {
-    const { window, document, MockElement } = createMockDOM('chatgpt.com');
-    const textarea = new MockElement('textarea', 'prompt-textarea');
-    document.body.appendChild(textarea);
+  await test('Cancel closes the modal, logs CANCELLED, sends nothing and re-enables sending', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-cancel').onclick();
+    assert.strictEqual(p.document.getElementById('pgrd-root'), null);
+    assert.strictEqual(p.ofType('LOG_INCIDENT')[0].data.action, 'CANCELLED');
+    assert.strictEqual(p.pageClicks.length, 0);
+    p.key(p.editor);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 2, 'a new attempt is analyzed again');
+  });
 
-    let setterCalled = false;
-    Object.defineProperty(window.HTMLTextAreaElement.prototype, 'value', {
-      set(val) {
-        setterCalled = true;
-        this._val = val;
-      },
-      get() {
-        return this._val;
-      },
-      configurable: true
+  await test('A failing CANCELLED log does not matter', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK, undefined));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-cancel').onclick();
+    await settle();
+    assert.strictEqual(p.document.getElementById('pgrd-root'), null);
+    assert.strictEqual(p.pageClicks.length, 0);
+  });
+
+  section('Justify & Send');
+
+  await test('Justification needs at least 10 characters', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK), 'Top secret financials');
+    p.key(p.editor);
+    await settle();
+    const m = p.modal();
+    const button = m.getElementById('pgrd-btn-justify');
+    button.onclick();
+    assert.strictEqual(m.getElementById('pgrd-justification-box').style.display, 'block');
+    for (const tooShort of ['short', '   123456789   ', '']) {
+      m.getElementById('pgrd-justification-text').value = tooShort;
+      m.getElementById('pgrd-justification-error').style.display = 'none';
+      button.onclick();
+      assert.strictEqual(m.getElementById('pgrd-justification-error').style.display, 'block', `"${tooShort}" must be refused`);
+    }
+    await settle();
+    assert.strictEqual(p.ofType('LOG_INCIDENT').length, 0, 'nothing logged or sent yet');
+    justify(p);
+    await settle();
+    assert.strictEqual(p.ofType('LOG_INCIDENT')[0].data.justification, JUSTIFICATION);
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  section('Audit log before sending');
+
+  await test('JUSTIFIED: nothing is sent until the log request succeeded', async () => {
+    const log = deferred();
+    const p = openSite('claude', { CHECK_PROMPT: () => BLOCK, LOG_INCIDENT: () => log.promise });
+    p.key(p.editor);
+    await settle();
+    justify(p);
+    await settle();
+    assert.strictEqual(p.ofType('LOG_INCIDENT').length, 1);
+    assert.strictEqual(p.pageClicks.length, 0, 'still waiting for the audit record');
+    log.resolve(LOGGED);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('JUSTIFIED: log failure stops the send, tells the user, and a retry can succeed', async () => {
+    let logWorks = false;
+    const p = openSite('claude', { CHECK_PROMPT: () => BLOCK, LOG_INCIDENT: () => (logWorks ? LOGGED : undefined) });
+    p.key(p.editor);
+    await settle();
+    justify(p);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 0, 'prompt must not be sent without an audit record');
+    assert.ok(p.modal(), 'modal stays open');
+    assert.strictEqual(p.modal().getElementById('pgrd-audit-error').style.display, 'block');
+    assert.ok(p.modal().innerHTML.includes('Denetim kaydı yazılamadı, gönderim durduruldu'));
+    logWorks = true;
+    p.modal().getElementById('pgrd-btn-justify').onclick();
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('REDACTED: log failure stops the send and leaves the editor untouched', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK, { success: false, error: 'HTTP 500' }));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.strictEqual(p.pageClicks.length, 0);
+    assert.strictEqual(p.editor.value, 'Gizli 12345678901');
+    assert.strictEqual(p.modal().getElementById('pgrd-audit-error').style.display, 'block');
+  });
+
+  await test('The log message carries no original prompt', async () => {
+    const p = openSite('claude', handlers(BLOCK), 'sk-proj-VERYSECRET');
+    p.key(p.editor);
+    await settle();
+    justify(p);
+    await settle();
+    for (const m of p.ofType('LOG_INCIDENT')) {
+      assert.ok(!('original_prompt' in m.data));
+      assert.ok(!JSON.stringify(m).includes('VERYSECRET'));
+    }
+  });
+
+  section('Text must not change between analysis and send');
+
+  await test('Clean prompt, unchanged: sent exactly once', async () => {
+    const p = openSite('chatgpt', handlers(ALLOW), 'Merhaba dunya');
+    p.key(p.editor);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 1);
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 1);
+  });
+
+  await test('Text pasted while analysis runs is not sent; the new text is analyzed instead', async () => {
+    const first = deferred();
+    let calls = 0;
+    const p = openSite('chatgpt', {
+      CHECK_PROMPT: (m) => (++calls === 1 ? first.promise : m.prompt.includes('sk-live') ? BLOCK : ALLOW)
+    }, 'Merhaba dunya');
+    p.key(p.editor);
+    await settle();
+    typeText(p.editor, 'Merhaba dunya sk-live-0123456789abcdef'); // pasted during the wait
+    first.resolve(ALLOW);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 0, 'the unchecked text must not go out');
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 2);
+    assert.ok(p.ofType('CHECK_PROMPT')[1].prompt.includes('sk-live'));
+    assert.ok(p.modal(), 'the new text was blocked and the user is asked');
+  });
+
+  await test('Text changed to something clean during analysis is re-analyzed, then sent', async () => {
+    const first = deferred();
+    let calls = 0;
+    const p = openSite('claude', { CHECK_PROMPT: () => (++calls === 1 ? first.promise : ALLOW) }, 'one');
+    p.key(p.editor);
+    await settle();
+    typeText(p.editor, 'two');
+    first.resolve(ALLOW);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').map((m) => m.prompt).join(','), 'one,two');
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('Text that keeps changing is eventually dropped, never sent unchecked', async () => {
+    let n = 0;
+    const p = openSite('chatgpt', {
+      CHECK_PROMPT: () => { typeText(p.editor, `changed ${++n}`); return ALLOW; }
     });
-
-    const runtimeMessages = [];
-    const mockChrome = {
-      runtime: {
-        sendMessage: (msg, cb) => {
-          runtimeMessages.push(msg);
-          if (cb) cb({ success: true, data: { blocked: false } });
-        },
-        getURL: (p) => `chrome-extension://id/${p}`
-      }
-    };
-
-    const sandbox = {
-      window,
-      document,
-      chrome: mockChrome,
-      console: { log: () => {}, warn: () => {}, error: () => {} },
-      Event: window.Event,
-      KeyboardEvent: window.KeyboardEvent,
-      InputEvent: window.InputEvent,
-      setTimeout,
-      clearTimeout
-    };
-
-    const contentCode = fs.readFileSync(contentPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(contentCode, sandbox);
-
-    // Test text extraction
-    textarea.value = 'ChatGPT Prompt text';
-    textarea.innerText = 'ChatGPT Prompt text';
-
-    // Dispatch Enter keydown on textarea
-    const enterEvent = new window.KeyboardEvent('keydown', {
-      key: 'Enter',
-      bubbles: true,
-      cancelable: true,
-      target: textarea
-    });
-
-    textarea.dispatchEvent(enterEvent);
-
-    assert.strictEqual(enterEvent.defaultPrevented, true, 'Enter key must be prevented on prompt submission');
-    assert.strictEqual(runtimeMessages.length, 1, 'Should send CHECK_PROMPT to broker');
-    assert.strictEqual(runtimeMessages[0].prompt, 'ChatGPT Prompt text');
+    p.key(p.editor);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 0);
+    assert.ok(p.ofType('CHECK_PROMPT').length <= 3);
+    p.key(p.editor); // the user can try again afterwards
+    await settle();
+    assert.ok(p.ofType('CHECK_PROMPT').length > 3);
   });
 
-  runTest('Claude Adapter: detects ProseMirror and renders multi-line <p> tags', () => {
-    const { window, document, MockElement } = createMockDOM('claude.ai');
-    const prosemirrorDiv = new MockElement('div', '', 'ProseMirror');
-    prosemirrorDiv.setAttribute('contenteditable', 'true');
-    prosemirrorDiv.innerText = 'Claude confidential query';
-    document.body.appendChild(prosemirrorDiv);
-
-    const runtimeMessages = [];
-    const mockChrome = {
-      runtime: {
-        sendMessage: (msg, cb) => {
-          runtimeMessages.push(msg);
-          if (cb) cb({ success: true, data: { blocked: true, risk_score: 0.9, violations: [{ type: 'TCKN' }], redacted_prompt: 'Redacted Line 1\nRedacted Line 2' } });
-        },
-        getURL: (p) => `chrome-extension://id/${p}`
-      }
-    };
-
-    const sandbox = {
-      window,
-      document,
-      chrome: mockChrome,
-      console: { log: () => {}, warn: () => {}, error: () => {} },
-      Event: window.Event,
-      KeyboardEvent: window.KeyboardEvent,
-      InputEvent: window.InputEvent,
-      setTimeout,
-      clearTimeout
-    };
-
-    const contentCode = fs.readFileSync(contentPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(contentCode, sandbox);
-
-    const enterEvent = new window.KeyboardEvent('keydown', {
-      key: 'Enter',
-      bubbles: true,
-      cancelable: true,
-      target: prosemirrorDiv
-    });
-
-    prosemirrorDiv.dispatchEvent(enterEvent);
-    assert.strictEqual(enterEvent.defaultPrevented, true, 'Interception prevented Enter');
-
-    // Verify modal was mounted
-    const modalRoot = document.getElementById('pgrd-root');
-    assert.ok(modalRoot, 'Modal root mounted in DOM');
-    assert.ok(modalRoot.shadowRoot, 'Modal uses Shadow DOM');
-
-    // Simulate clicking Mask & Send
-    const btnMask = modalRoot.shadowRoot.getElementById('pgrd-btn-mask');
-    assert.ok(btnMask, 'Mask button found');
-    btnMask.onclick();
-
-    // Verify ProseMirror HTML updated
-    assert.ok(prosemirrorDiv.innerHTML.includes('<p>Redacted Line 1</p>'));
-    assert.ok(prosemirrorDiv.innerHTML.includes('<p>Redacted Line 2</p>'));
-
-    // Check incident logged as REDACTED
-    const redactLog = runtimeMessages.find((m) => m.type === 'LOG_INCIDENT' && m.data.action === 'REDACTED');
-    assert.ok(redactLog, 'REDACTED incident logged');
-    assert.strictEqual(redactLog.data.site, 'claude.ai');
+  await test('JUSTIFIED: text pasted while the audit record is written is not sent', async () => {
+    const log = deferred();
+    const p = openSite('claude', { CHECK_PROMPT: () => BLOCK, LOG_INCIDENT: () => log.promise });
+    p.key(p.editor);
+    await settle();
+    justify(p);
+    await settle();
+    typeText(p.editor, 'Gizli 12345678901 plus 4929123456789012');
+    log.resolve(LOGGED);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 0);
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 2, 'the changed text is analyzed again');
   });
 
-  runTest('Gemini Adapter: detects .ql-editor and intercepts Send button clicks', () => {
-    const { window, document, MockElement } = createMockDOM('gemini.google.com');
-    const qlEditor = new MockElement('div', '', 'ql-editor');
-    qlEditor.setAttribute('contenteditable', 'true');
-    qlEditor.innerText = 'Gemini secret prompt';
-    document.body.appendChild(qlEditor);
+  await test('REDACTED: the editor holds exactly the redacted text when sent; later edits stop the send', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.strictEqual(p.editor.innerText, 'Gizli [GİZLİ_TCKN]');
+    assert.strictEqual(p.pageClicks.length, 1);
 
-    const sendBtn = new MockElement('button');
-    sendBtn.setAttribute('aria-label', 'Send message');
-    document.body.appendChild(sendBtn);
-
-    const runtimeMessages = [];
-    const mockChrome = {
-      runtime: {
-        sendMessage: (msg, cb) => {
-          runtimeMessages.push(msg);
-          if (cb) cb({ success: true, data: { blocked: true, risk_score: 0.95, violations: [{ type: 'API_KEY' }] } });
-        },
-        getURL: (p) => `chrome-extension://id/${p}`
-      }
-    };
-
-    const sandbox = {
-      window,
-      document,
-      chrome: mockChrome,
-      console: { log: () => {}, warn: () => {}, error: () => {} },
-      Event: window.Event,
-      KeyboardEvent: window.KeyboardEvent,
-      InputEvent: window.InputEvent,
-      setTimeout,
-      clearTimeout
-    };
-
-    const contentCode = fs.readFileSync(contentPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(contentCode, sandbox);
-
-    // Click on send button
-    const clickEvent = new window.Event('click', {
-      bubbles: true,
-      cancelable: true,
-      target: sendBtn
-    });
-
-    sendBtn.dispatchEvent(clickEvent);
-    assert.strictEqual(clickEvent.defaultPrevented, true, 'Click on send button must be intercepted');
-    assert.strictEqual(runtimeMessages[0].type, 'CHECK_PROMPT');
+    // second run: something is pasted right after the redacted text was written
+    const q = openSite('claude', handlers(BLOCK));
+    q.key(q.editor);
+    await settle();
+    q.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(30);
+    typeText(q.editor, 'Gizli [GİZLİ_TCKN] 4929123456789012');
+    await sleep(150);
+    assert.strictEqual(q.pageClicks.length, 0);
   });
 
-  runTest('Keyboard edge cases: Shift+Enter and IME composition are NOT intercepted', () => {
-    const { window, document, MockElement } = createMockDOM('chatgpt.com');
-    const textarea = new MockElement('textarea', 'prompt-textarea');
-    document.body.appendChild(textarea);
-
-    const runtimeMessages = [];
-    const mockChrome = {
-      runtime: { sendMessage: (msg) => runtimeMessages.push(msg), getURL: () => '' }
-    };
-
-    const sandbox = {
-      window,
-      document,
-      chrome: mockChrome,
-      console: { log: () => {}, warn: () => {}, error: () => {} },
-      Event: window.Event,
-      KeyboardEvent: window.KeyboardEvent,
-      InputEvent: window.InputEvent,
-      setTimeout,
-      clearTimeout
-    };
-
-    const contentCode = fs.readFileSync(contentPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(contentCode, sandbox);
-
-    // 1. Shift + Enter
-    const shiftEnter = new window.KeyboardEvent('keydown', {
-      key: 'Enter',
-      shiftKey: true,
-      target: textarea
-    });
-    textarea.dispatchEvent(shiftEnter);
-    assert.strictEqual(shiftEnter.defaultPrevented, false, 'Shift+Enter must not be prevented');
-
-    // 2. IME composing Enter
-    const imeEnter = new window.KeyboardEvent('keydown', {
-      key: 'Enter',
-      isComposing: true,
-      target: textarea
-    });
-    textarea.dispatchEvent(imeEnter);
-    assert.strictEqual(imeEnter.defaultPrevented, false, 'IME composing Enter must not be prevented');
-    assert.strictEqual(runtimeMessages.length, 0, 'No messages should be sent');
-  });
-
-  runTest('Justify & Send Workflow: enforces >= 10 characters requirement', () => {
-    const { window, document, MockElement } = createMockDOM('chatgpt.com');
-    const textarea = new MockElement('textarea', 'prompt-textarea');
-    textarea.value = 'Top secret financials';
-    document.body.appendChild(textarea);
-
-    const runtimeMessages = [];
-    const mockChrome = {
-      runtime: {
-        sendMessage: (msg, cb) => {
-          runtimeMessages.push(msg);
-          if (cb) cb({ success: true, data: { blocked: true, risk_score: 0.9, violations: [{ type: 'TCKN' }] } });
-        },
-        getURL: () => ''
-      }
-    };
-
-    const sandbox = {
-      window,
-      document,
-      chrome: mockChrome,
-      console: { log: () => {}, warn: () => {}, error: () => {} },
-      Event: window.Event,
-      KeyboardEvent: window.KeyboardEvent,
-      InputEvent: window.InputEvent,
-      setTimeout,
-      clearTimeout
-    };
-
-    const contentCode = fs.readFileSync(contentPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(contentCode, sandbox);
-
-    // Trigger Enter
-    textarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', target: textarea }));
-
-    const modalRoot = document.getElementById('pgrd-root');
-    const btnJustify = modalRoot.shadowRoot.getElementById('pgrd-btn-justify');
-    const justificationBox = modalRoot.shadowRoot.getElementById('pgrd-justification-box');
-    const justificationText = modalRoot.shadowRoot.getElementById('pgrd-justification-text');
-    const justificationError = modalRoot.shadowRoot.getElementById('pgrd-justification-error');
-
-    // First click opens text box
-    btnJustify.onclick();
-    assert.strictEqual(justificationBox.style.display, 'block');
-
-    // Too short justification (< 10 chars)
-    justificationText.value = 'short';
-    btnJustify.onclick();
-    assert.strictEqual(justificationError.style.display, 'block', 'Error should show for < 10 chars');
-
-    // Valid justification (>= 10 chars)
-    justificationText.value = 'Approved for Q3 quarterly tax audit analysis';
-    btnJustify.onclick();
-
-    const justifyLog = runtimeMessages.find((m) => m.type === 'LOG_INCIDENT' && m.data.action === 'JUSTIFIED');
-    assert.ok(justifyLog, 'JUSTIFIED incident logged');
-    assert.strictEqual(justifyLog.data.justification, 'Approved for Q3 quarterly tax audit analysis');
-  });
-
-  runTest('XSS Prevention: Escape special characters in shadow modal', () => {
-    const { window, document, MockElement } = createMockDOM('chatgpt.com');
-    const textarea = new MockElement('textarea', 'prompt-textarea');
-    textarea.value = '<script>alert("XSS")</script>';
-    document.body.appendChild(textarea);
-
-    const mockChrome = {
-      runtime: {
-        sendMessage: (msg, cb) => {
-          if (cb) cb({
-            success: true,
-            data: {
-              blocked: true,
-              risk_score: 0.9,
-              violations: [{ type: '<img src=x onerror=alert(1)>', value_masked: '<svg onload=alert(2)>' }],
-              redacted_prompt: '<script>alert(3)</script>'
-            }
-          });
-        },
-        getURL: () => ''
-      }
-    };
-
-    const sandbox = {
-      window,
-      document,
-      chrome: mockChrome,
-      console: { log: () => {}, warn: () => {}, error: () => {} },
-      Event: window.Event,
-      KeyboardEvent: window.KeyboardEvent,
-      InputEvent: window.InputEvent,
-      setTimeout,
-      clearTimeout
-    };
-
-    const contentCode = fs.readFileSync(contentPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(contentCode, sandbox);
-
-    textarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', target: textarea }));
-
-    const modalRoot = document.getElementById('pgrd-root');
-    const html = modalRoot.shadowRoot.innerHTML;
-
-    assert.ok(!html.includes('<script>'), 'Must not contain raw <script>');
-    assert.ok(!html.includes('<svg onload='), 'Must not contain raw <svg onload=');
-    assert.ok(!html.includes('<img src=x'), 'Must not contain raw <img src=x');
-    assert.ok(html.includes('&lt;script&gt;'), 'Must contain escaped &lt;script&gt;');
-  });
-
-  runTest('Cancel action closes modal and logs CANCELLED event', () => {
-    const { window, document, MockElement } = createMockDOM('chatgpt.com');
-    const textarea = new MockElement('textarea', 'prompt-textarea');
-    textarea.value = '5421123456789012';
-    document.body.appendChild(textarea);
-
-    const runtimeMessages = [];
-    const mockChrome = {
-      runtime: {
-        sendMessage: (msg, cb) => {
-          runtimeMessages.push(msg);
-          if (cb) cb({ success: true, data: { blocked: true, risk_score: 0.8, violations: [{ type: 'CREDIT_CARD' }] } });
-        },
-        getURL: () => ''
-      }
-    };
-
-    const sandbox = {
-      window,
-      document,
-      chrome: mockChrome,
-      console: { log: () => {}, warn: () => {}, error: () => {} },
-      Event: window.Event,
-      KeyboardEvent: window.KeyboardEvent,
-      InputEvent: window.InputEvent,
-      setTimeout,
-      clearTimeout
-    };
-
-    const contentCode = fs.readFileSync(contentPath, 'utf8');
-    vm.createContext(sandbox);
-    vm.runInContext(contentCode, sandbox);
-
-    textarea.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', target: textarea }));
-
-    const modalRoot = document.getElementById('pgrd-root');
-    assert.ok(modalRoot);
-
-    const btnCancel = modalRoot.shadowRoot.getElementById('pgrd-btn-cancel');
-    btnCancel.onclick();
-
-    assert.strictEqual(document.getElementById('pgrd-root'), null, 'Modal should be removed on cancel');
-    const cancelLog = runtimeMessages.find((m) => m.type === 'LOG_INCIDENT' && m.data.action === 'CANCELLED');
-    assert.ok(cancelLog, 'CANCELLED incident logged');
-  });
-
-  console.log(`\n=== Test Suite Completed: ${passedTests} Passed, ${failedTests} Failed ===`);
-  if (failedTests > 0) {
-    process.exit(1);
-  }
+  done();
 })();

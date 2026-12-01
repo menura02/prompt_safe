@@ -3,10 +3,6 @@
   "name": "PromptSafe",
   "version": "0.9.2",
   "description": "Shadow AI ve LLM kullanımını denetleyen kurumsal DLP eklentisi",
-  "permissions": [
-    "activeTab",
-    "storage"
-  ],
   "host_permissions": [
     "https://chatgpt.com/*",
     "https://chat.openai.com/*",

@@ -1,170 +1,98 @@
 /**
- * PromptSafe - Service Worker & DLP Broker (Manifest V3)
- * Provides centralized API communication, fail-closed fallback,
- * incident logging, and policy management.
+ * PromptSafe - Service Worker (Manifest V3)
+ * Talks to the DLP backend on behalf of the content script.
+ * Any backend failure (error, timeout, bad JSON) is reported as a fail-closed BLOCK.
  */
 
 const API_BASE_URL = 'http://localhost:8000';
+const TIMEOUT_MS = 5000;
 
-// Initialize and sync policies on install and startup
-chrome.runtime.onInstalled.addListener(() => {
-  console.log('[PromptGuard] Extension installed/updated.');
-  syncPolicies();
-});
+const FAIL_CLOSED = {
+  action: 'BLOCK',
+  blocked: true,
+  reason: 'SERVICE_UNAVAILABLE',
+  risk_score: 1.0,
+  violations: [
+    { type: 'SERVICE_UNAVAILABLE', value_masked: 'Backend Offline', confidence: 'HIGH', context_keywords: [] }
+  ],
+  redacted_prompt: null,
+  error: 'Yerel DLP analiz servisi (localhost:8000) çevrimdışı. Fail-closed politikası gereği gönderim engellendi.'
+};
 
-chrome.runtime.onStartup.addListener(() => {
-  console.log('[PromptGuard] Browser started.');
-  syncPolicies();
-});
-
-/**
- * Synchronizes DLP policies from the backend and caches in local storage.
- */
-async function syncPolicies() {
+/** POSTs JSON to the backend; rejects on HTTP errors and after TIMEOUT_MS. */
+async function post(path, body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(`${API_BASE_URL}/api/policies`);
-    if (res.ok) {
-      const policies = await res.json();
-      await chrome.storage.local.set({ pgrd_policies: policies });
-      console.log('[PromptGuard] Policies synced successfully:', policies);
-    }
-  } catch (err) {
-    console.warn('[PromptGuard] Policy sync deferred (backend may be starting):', err.message);
+    const res = await fetch(`${API_BASE_URL}${path}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-PromptSafe-Client': 'extension' },
+      body: JSON.stringify(body),
+      signal: controller.signal
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
   }
 }
 
-/**
- * Centralized Message Broker
- */
-chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (!request || !request.type) {
-    sendResponse({ success: false, error: 'Invalid message request' });
-    return false;
-  }
-
-  // Handler: CHECK_PROMPT
-  if (request.type === 'CHECK_PROMPT') {
-    const payload = {
+async function checkPrompt(request, sender) {
+  try {
+    const data = await post('/api/analyze', {
       prompt: request.prompt || '',
       site: request.site || (sender.tab?.url ? new URL(sender.tab.url).hostname : 'unknown'),
       timestamp: request.timestamp || new Date().toISOString()
+    });
+    return {
+      success: true,
+      data: {
+        action: data.blocked ? 'BLOCK' : 'ALLOW',
+        blocked: data.blocked,
+        risk_score: data.risk_score,
+        violations: data.violations || [],
+        redacted_prompt: data.redacted_prompt || null
+      }
     };
-
-    fetch(`${API_BASE_URL}/api/analyze`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-        }
-        const data = await res.json();
-        sendResponse({
-          success: true,
-          data: {
-            action: data.blocked ? 'BLOCK' : 'ALLOW',
-            blocked: data.blocked,
-            risk_score: data.risk_score,
-            violations: data.violations || [],
-            redacted_prompt: data.redacted_prompt || null
-          }
-        });
-      })
-      .catch((err) => {
-        console.error('[PromptGuard] DLP Engine connection failed. Activating Fail-Closed defense:', err);
-        // Fail-Closed Fallback Security Protocol
-        sendResponse({
-          success: false,
-          data: {
-            action: 'BLOCK',
-            blocked: true,
-            reason: 'SERVICE_UNAVAILABLE',
-            risk_score: 1.0,
-            violations: [
-              {
-                type: 'SERVICE_UNAVAILABLE',
-                value_masked: 'Backend Offline',
-                confidence: 'HIGH',
-                context_keywords: []
-              }
-            ],
-            redacted_prompt: null,
-            error: 'Yerel DLP analiz servisi (localhost:8000) çevrimdışı. Fail-closed politikası gereği gönderim engellendi.'
-          }
-        });
-      });
-    return true; // Keep channel open for async response
+  } catch (err) {
+    console.error('[PromptSafe] DLP backend unreachable, failing closed:', err);
+    return { success: false, data: FAIL_CLOSED };
   }
+}
 
-  // Handler: LOG_INCIDENT
-  if (request.type === 'LOG_INCIDENT') {
-    const rawData = request.data || request.incidentData || {};
-    const payload = {
-      site: rawData.site || 'unknown',
-      original_prompt: rawData.original_prompt || '',
-      violations: rawData.violations || [],
-      risk_score: typeof rawData.risk_score === 'number' ? rawData.risk_score : 0.0,
-      action: rawData.action || 'BLOCKED',
-      justification: rawData.justification || null,
-      redacted_prompt: rawData.redacted_prompt || null,
-      timestamp: rawData.timestamp || new Date().toISOString()
-    };
-
-    fetch(`${API_BASE_URL}/api/log`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}: ${res.statusText}`);
-        }
-        const data = await res.json();
-        sendResponse({ success: true, data });
-      })
-      .catch((err) => {
-        console.error('[PromptGuard] Failed to log incident to audit backend:', err);
-        sendResponse({ success: false, error: err.toString() });
-      });
-    return true;
+async function logIncident(request) {
+  const incident = request.data || {};
+  try {
+    // The raw prompt is never forwarded: only the audit fields below.
+    const data = await post('/api/log', {
+      site: incident.site || 'unknown',
+      action: incident.action || 'BLOCKED',
+      risk_score: typeof incident.risk_score === 'number' ? incident.risk_score : 0.0,
+      violations: (incident.violations || []).map((v) => ({
+        type: v.type,
+        value_masked: v.value_masked,
+        confidence: v.confidence,
+        context_keywords: v.context_keywords || []
+      })),
+      justification: incident.justification || null,
+      redacted_prompt: incident.redacted_prompt || null,
+      timestamp: incident.timestamp || new Date().toISOString()
+    });
+    return { success: true, data };
+  } catch (err) {
+    console.error('[PromptSafe] Failed to log incident:', err);
+    return { success: false, error: String(err) };
   }
+}
 
-  // Handler: HEALTH_CHECK
-  if (request.type === 'HEALTH_CHECK') {
-    fetch(`${API_BASE_URL}/api/health`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        sendResponse({ ok: true, status: data.status, version: data.version });
-      })
-      .catch((err) => {
-        sendResponse({ ok: false, status: 'offline', error: err.toString() });
-      });
-    return true;
+const HANDLERS = { CHECK_PROMPT: checkPrompt, LOG_INCIDENT: logIncident };
+
+chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+  // Only our own extension contexts (content scripts) may talk to the backend through us.
+  if (sender.id !== chrome.runtime.id || !request || !Object.hasOwn(HANDLERS, request.type)) {
+    sendResponse({ success: false, error: 'Rejected message' });
+    return false;
   }
-
-  // Handler: GET_POLICIES
-  if (request.type === 'GET_POLICIES') {
-    fetch(`${API_BASE_URL}/api/policies`)
-      .then(async (res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const policies = await res.json();
-        chrome.storage.local.set({ pgrd_policies: policies });
-        sendResponse({ success: true, policies });
-      })
-      .catch(async (err) => {
-        const cached = await chrome.storage.local.get('pgrd_policies');
-        sendResponse({
-          success: !!cached.pgrd_policies,
-          policies: cached.pgrd_policies || null,
-          cached: true,
-          error: err.toString()
-        });
-      });
-    return true;
-  }
-
-  return false;
+  HANDLERS[request.type](request, sender).then(sendResponse);
+  return true; // async response
 });
-
