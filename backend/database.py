@@ -1,6 +1,6 @@
 """
 PromptSafe - SQLite Audit Store Module
-Manages incident persistence, field-level AES-256 encryption, queries, and analytics.
+Manages incident persistence, field-level Fernet encryption, queries, and analytics.
 """
 
 import os
@@ -51,7 +51,6 @@ def init_db(db_path: Optional[Union[str, Path]] = None) -> None:
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     timestamp TEXT NOT NULL,
                     site TEXT NOT NULL,
-                    original_prompt TEXT,
                     violations TEXT,
                     risk_score REAL NOT NULL,
                     action TEXT NOT NULL,
@@ -60,9 +59,23 @@ def init_db(db_path: Optional[Union[str, Path]] = None) -> None:
                 );
             """)
 
+            # Migration for old DBs: the raw prompt (original_prompt, encrypted) and its unsalted
+            # SHA-256 (prompt_sha256, brute-forceable for low-entropy data like a TCKN) are wiped
+            # and dropped (SQLite >= 3.35). VACUUM below rewrites the file so old data does not
+            # linger in free pages.
+            columns = [r[1] for r in conn.execute("PRAGMA table_info(incidents);")]
+            legacy = [c for c in ("original_prompt", "prompt_sha256") if c in columns]
+            for col in legacy:
+                conn.execute(f"UPDATE incidents SET {col} = NULL;")
+                conn.execute(f"ALTER TABLE incidents DROP COLUMN {col};")
+            migrated = bool(legacy)
+
             conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_timestamp ON incidents(timestamp DESC);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_incidents_action ON incidents(action);")
 
+        if migrated:
+            conn.execute("VACUUM;")
+            logger.warning("Migrated audit DB: legacy columns removed: %s", ", ".join(legacy))
         logger.info(f"Database initialized successfully at {get_db_path(db_path)}")
     finally:
         conn.close()
@@ -70,7 +83,6 @@ def init_db(db_path: Optional[Union[str, Path]] = None) -> None:
 
 def log_incident(
     site: str,
-    original_prompt: Optional[str],
     violations: Union[List[Dict[str, Any]], str, None],
     risk_score: float,
     action: str,
@@ -81,6 +93,7 @@ def log_incident(
 ) -> int:
     """
     Encrypt sensitive fields and record a new incident in the audit store.
+    The raw prompt (and any hash of it) is never stored.
     Returns the generated integer incident ID.
     """
     if timestamp is None or not str(timestamp).strip():
@@ -88,8 +101,8 @@ def log_incident(
 
     action_clean = action.upper().strip() if action else "BLOCKED"
 
-    # Field-level AES-256 encryption for raw prompt and justification
-    enc_prompt = encrypt_text(original_prompt) if original_prompt is not None else None
+    # Field-level Fernet encryption for redacted prompt and justification
+    enc_redacted = encrypt_text(redacted_prompt) if redacted_prompt is not None else None
     enc_justification = encrypt_text(justification) if justification is not None else None
 
     # Violations JSON serialization
@@ -106,19 +119,18 @@ def log_incident(
             cursor = conn.execute(
                 """
                 INSERT INTO incidents (
-                    timestamp, site, original_prompt, violations,
+                    timestamp, site, violations,
                     risk_score, action, justification, redacted_prompt
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+                ) VALUES (?, ?, ?, ?, ?, ?, ?);
                 """,
                 (
                     timestamp,
                     site,
-                    enc_prompt,
                     violations_str,
                     float(risk_score),
                     action_clean,
                     enc_justification,
-                    redacted_prompt
+                    enc_redacted
                 )
             )
             incident_id = cursor.lastrowid
@@ -142,7 +154,7 @@ def get_incidents(
     try:
         cursor = conn.execute(
             """
-            SELECT id, timestamp, site, original_prompt, violations,
+            SELECT id, timestamp, site, violations,
                    risk_score, action, justification, redacted_prompt
             FROM incidents
             ORDER BY id DESC
@@ -153,7 +165,7 @@ def get_incidents(
 
         for row in cursor.fetchall():
             # Decrypt sensitive fields
-            dec_prompt = decrypt_text(row["original_prompt"])
+            dec_redacted = decrypt_text(row["redacted_prompt"])
             dec_justification = decrypt_text(row["justification"]) if row["justification"] is not None else None
 
             # Parse violations JSON safely
@@ -168,12 +180,11 @@ def get_incidents(
                 "id": row["id"],
                 "timestamp": row["timestamp"],
                 "site": row["site"],
-                "original_prompt": dec_prompt,
                 "violations": parsed_violations,
                 "risk_score": float(row["risk_score"]),
                 "action": row["action"],
                 "justification": dec_justification,
-                "redacted_prompt": row["redacted_prompt"],
+                "redacted_prompt": dec_redacted,
             })
         return results
     finally:

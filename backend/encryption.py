@@ -1,10 +1,11 @@
 """
 PromptSafe - Encryption Module
-Provides AES-256 Fernet symmetric encryption and decryption for at-rest SQLite storage.
+Provides Fernet (AES-128-CBC + HMAC-SHA256) symmetric encryption and decryption for at-rest SQLite storage.
 """
 
 import os
 import logging
+import time
 from pathlib import Path
 from typing import Optional, Union
 from cryptography.fernet import Fernet, InvalidToken
@@ -23,34 +24,42 @@ def get_or_create_key(key_path: Optional[Union[str, Path]] = None) -> bytes:
     Retrieve existing Fernet key from disk or generate and persist a new one.
     Returns the 32-byte URL-safe base64-encoded key.
     """
-    path = Path(key_path) if key_path else Path(os.getenv("PROMPT_GUARD_KEY_PATH", DEFAULT_KEY_PATH))
+    path = Path(key_path) if key_path else Path(os.getenv("PROMPTSAFE_KEY_FILE", DEFAULT_KEY_PATH))
+    return _load_or_create(path)
 
-    if path.is_file():
-        try:
-            key = path.read_bytes().strip()
-            if len(key) == 44:  # Fernet key is 32 raw bytes encoded into 44 base64 chars
-                return key
-            logger.warning(f"Existing key file at {path} has invalid length ({len(key)}). Regenerating key.")
-        except Exception as e:
-            logger.error(f"Failed to read encryption key file at {path}: {e}")
-            raise
 
-    # Generate new key
-    key = Fernet.generate_key()
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(key)
-        # Attempt to restrict file permissions on POSIX systems (chmod 600)
-        try:
-            os.chmod(path, 0o600)
-        except (AttributeError, PermissionError, OSError):
-            pass
-        logger.info(f"Generated new Fernet encryption key at {path}")
-    except Exception as e:
-        logger.error(f"Failed to persist encryption key to {path}: {e}")
-        raise
-
+def _read_key(path: Path) -> bytes:
+    key = path.read_bytes().strip()
+    Fernet(key)  # validates length (44 base64 chars = 32 raw bytes) and encoding; ValueError if bad
     return key
+
+
+def _load_or_create(path: Path) -> bytes:
+    # Creation uses O_CREAT|O_EXCL with mode 0600: exactly one thread/process wins the race and
+    # the file never exists with looser permissions, so no lock is needed. Losers (and later
+    # starts) read the file; it may still be half-written by the winner, hence the retry.
+    path.parent.mkdir(parents=True, exist_ok=True)
+    key = Fernet.generate_key()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError:
+        pass
+    else:
+        with os.fdopen(fd, "wb") as f:
+            f.write(key)
+        logger.info(f"Generated new Fernet encryption key at {path}")
+        return key
+
+    for attempt in range(10):
+        try:
+            return _read_key(path)
+        except ValueError as e:
+            if attempt == 9:
+                # Never regenerate silently: a new key would make every stored log unreadable.
+                raise RuntimeError(f"Encryption key file {path} is corrupt; refusing to start. "
+                                   f"Restore it from backup (do not delete it unless old logs are disposable).") from e
+            time.sleep(0.05)  # possibly still being written by another process
 
 
 def get_fernet(key_path: Optional[Union[str, Path]] = None) -> Fernet:
@@ -58,7 +67,7 @@ def get_fernet(key_path: Optional[Union[str, Path]] = None) -> Fernet:
     Retrieve or initialize the cached Fernet cipher instance.
     """
     global _cached_fernet, _cached_key_path
-    target_path = Path(key_path) if key_path else Path(os.getenv("PROMPT_GUARD_KEY_PATH", DEFAULT_KEY_PATH))
+    target_path = Path(key_path) if key_path else Path(os.getenv("PROMPTSAFE_KEY_FILE", DEFAULT_KEY_PATH))
 
     if _cached_fernet is None or _cached_key_path != target_path:
         key = get_or_create_key(target_path)
@@ -70,7 +79,7 @@ def get_fernet(key_path: Optional[Union[str, Path]] = None) -> Fernet:
 
 def encrypt_text(plaintext: Optional[str], key_path: Optional[Union[str, Path]] = None) -> Optional[str]:
     """
-    Encrypt plaintext string using AES-256 Fernet.
+    Encrypt plaintext string using Fernet (AES-128-CBC + HMAC-SHA256).
     Handles None and empty strings gracefully.
     """
     if plaintext is None:
@@ -90,7 +99,7 @@ def encrypt_text(plaintext: Optional[str], key_path: Optional[Union[str, Path]] 
 
 def decrypt_text(encrypted: Optional[str], key_path: Optional[Union[str, Path]] = None) -> Optional[str]:
     """
-    Decrypt AES-256 Fernet encrypted base64 string.
+    Decrypt Fernet (AES-128-CBC + HMAC-SHA256) encrypted base64 string.
     Handles None, empty strings, and corrupted ciphertext tokens gracefully without crashing.
     """
     if encrypted is None:

@@ -1,0 +1,486 @@
+/**
+ * PromptSafe - content script tests: site adapters and selectors, the modal actions
+ * (Redact & Send, Justify & Send, Cancel), XSS escaping, audit-log-before-send,
+ * and the check-then-send race (the text must not change between analysis and send).
+ * Run: node extension/tests/content.test.js
+ */
+
+const assert = require('assert');
+const vm = require('vm');
+const { read, sleep, settle, createRunner, loadContent, openSite, typeText, deferred } = require('./harness');
+
+const { section, test, done } = createRunner('Content script suite');
+
+const BLOCK = {
+  success: true,
+  data: {
+    blocked: true,
+    risk_score: 0.9,
+    violations: [{ type: 'TCKN', value_masked: '1234****901', confidence: 'HIGH', context_keywords: ['tc'] }],
+    redacted_prompt: 'Gizli [GİZLİ_TCKN]'
+  }
+};
+const ALLOW = { success: true, data: { blocked: false, risk_score: 0, violations: [] } };
+const LOGGED = { success: true, data: { incident_id: 1 } };
+const handlers = (analysis, log = LOGGED) => ({ CHECK_PROMPT: () => analysis, LOG_INCIDENT: () => log });
+
+const JUSTIFICATION = 'Approved for Q3 tax audit analysis';
+
+// Opens the justification box, types a reason and confirms.
+function justify(page, reason = JUSTIFICATION) {
+  const m = page.modal();
+  const button = m.getElementById('pgrd-btn-justify');
+  button.onclick(); // opens the box
+  m.getElementById('pgrd-justification-text').value = reason;
+  button.onclick(); // confirms
+}
+
+(async () => {
+  section('Files');
+
+  await test('background.js and content.js compile; styles.css has the modal classes', () => {
+    new vm.Script(read('background.js'));
+    new vm.Script(read('content.js'));
+    const css = read('styles.css');
+    for (const c of [':host', '.pgrd-overlay', '.pgrd-modal', '.pgrd-btn-mask', '.pgrd-btn-justify', '.pgrd-offline-banner', '.pgrd-error-msg']) {
+      assert.ok(css.includes(c), `styles.css must include ${c}`);
+    }
+  });
+
+  await test('Old [PromptGuard] log prefix is gone', () => {
+    assert.ok(!read('content.js').includes('PromptGuard') && !read('background.js').includes('PromptGuard'));
+  });
+
+  section('Interception and site adapters');
+
+  await test('ChatGPT: Enter in #prompt-textarea is held back and analyzed', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK), 'ChatGPT Prompt text');
+    const ev = p.key(p.editor);
+    assert.strictEqual(ev.defaultPrevented, true);
+    assert.strictEqual(ev.immediatePropagationStopped, true);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 1);
+    assert.strictEqual(p.ofType('CHECK_PROMPT')[0].prompt, 'ChatGPT Prompt text');
+    assert.ok(p.modal(), 'modal shown for a blocked prompt');
+  });
+
+  await test('ChatGPT: Redact & Send writes the text through the native textarea setter', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.strictEqual(p.editor.value, 'Gizli [GİZLİ_TCKN]');
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('Claude: ProseMirror gets one <p> per redacted line, then the composer button is clicked', async () => {
+    const redacted = 'Redacted Line 1\nRedacted Line 2';
+    const p = openSite('claude', handlers({ ...BLOCK, data: { ...BLOCK.data, redacted_prompt: redacted } }));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.ok(p.editor.innerHTML.includes('<p>Redacted Line 1</p>'));
+    assert.ok(p.editor.innerHTML.includes('<p>Redacted Line 2</p>'));
+    const log = p.ofType('LOG_INCIDENT')[0].data;
+    assert.strictEqual(log.action, 'REDACTED');
+    assert.strictEqual(log.site, 'claude.ai');
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('Gemini: .ql-editor is found and a click on the send button is intercepted', async () => {
+    const p = openSite('gemini', handlers(BLOCK), 'Gemini secret prompt');
+    const ev = p.click(p.send);
+    assert.strictEqual(ev.defaultPrevented, true);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT')[0].prompt, 'Gemini secret prompt');
+    assert.strictEqual(p.pageClicks.length, 0, 'the page never saw the click');
+  });
+
+  await test('Shift+Enter, IME composition and empty prompts are not analyzed', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK));
+    assert.strictEqual(p.key(p.editor, { shiftKey: true }).defaultPrevented, false);
+    assert.strictEqual(p.key(p.editor, { isComposing: true }).defaultPrevented, false);
+    typeText(p.editor, '  \n\t ');
+    p.key(p.editor);
+    await settle();
+    assert.strictEqual(p.sent.length, 0);
+  });
+
+  await test('Unsupported sites are left alone', async () => {
+    const p = loadContent('example.com', handlers(BLOCK));
+    const area = p.el('textarea', { text: 'x 12345678901' });
+    assert.strictEqual(p.key(area).defaultPrevented, false);
+  });
+
+  section('Selectors');
+
+  await test('Claude: the composer button is found despite a different label case', async () => {
+    const p = openSite('claude', handlers(BLOCK)); // label is "Send Message"
+    assert.strictEqual(p.click(p.send).defaultPrevented, true);
+  });
+
+  await test('Claude: sidebar buttons are never taken for the send button', async () => {
+    const p = loadContent('claude.ai', handlers(BLOCK));
+    const app = p.el('div');
+    const sidebar = p.el('aside', { parent: app });
+    const iconOnly = p.el('button', { parent: sidebar }); // sidebar toggle: just an svg
+    p.el('svg', { parent: iconOnly });
+    const sidebarSend = p.el('button', { attrs: { 'aria-label': 'Send message' }, parent: sidebar });
+    const form = p.el('fieldset', { parent: app });
+    const editor = p.el('div', { cls: 'ProseMirror', attrs: { contenteditable: 'true' }, text: 'Gizli 12345678901', parent: form });
+
+    // composer has no send button yet: nothing outside the composer may be picked up
+    assert.strictEqual(p.click(iconOnly).defaultPrevented, false);
+    assert.strictEqual(p.click(p.el('svg', { parent: iconOnly })).defaultPrevented, false);
+    assert.strictEqual(p.click(sidebarSend).defaultPrevented, false);
+
+    const send = p.el('button', { attrs: { 'aria-label': 'Send message' }, parent: form });
+    assert.strictEqual(p.click(iconOnly).defaultPrevented, false);
+    assert.strictEqual(p.click(sidebarSend).defaultPrevented, false);
+    assert.strictEqual(p.click(send).defaultPrevented, true);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT')[0].prompt, 'Gizli 12345678901');
+    assert.ok(editor);
+  });
+
+  await test('A generic contenteditable is not mistaken for the prompt editor', async () => {
+    for (const [site, build] of [
+      ['claude', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })],
+      ['gemini', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })],
+      ['chatgpt', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })]
+    ]) {
+      const p = openSite(site, handlers(BLOCK));
+      const other = build(p);
+      assert.strictEqual(p.key(other).defaultPrevented, false, `${site}: stray editable must not be intercepted`);
+    }
+  });
+
+  section('Modal');
+
+  await test('The modal lives in a closed shadow root (not reachable from page scripts)', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK));
+    p.key(p.editor);
+    await settle();
+    const host = p.document.getElementById('pgrd-root');
+    assert.ok(host);
+    assert.strictEqual(host.shadowRoot, null);
+    assert.strictEqual(host._mode, 'closed');
+  });
+
+  await test('XSS: violation text and redacted preview are escaped', async () => {
+    const evil = {
+      success: true,
+      data: {
+        blocked: true,
+        risk_score: 0.9,
+        violations: [{ type: '<img src=x onerror=alert(1)>', value_masked: '<svg onload=alert(2)>' }],
+        redacted_prompt: '<script>alert(3)</script>'
+      }
+    };
+    const p = openSite('chatgpt', handlers(evil), '<script>alert("XSS")</script>');
+    p.key(p.editor);
+    await settle();
+    const html = p.modal().innerHTML;
+    assert.ok(!html.includes('<script>') && !html.includes('<svg onload=') && !html.includes('<img src=x'));
+    assert.ok(html.includes('&lt;script&gt;'));
+  });
+
+  await test('Offline modal offers no Redact/Justify; nothing is sent', async () => {
+    for (const reply of [undefined, { success: false, data: { blocked: true, reason: 'SERVICE_UNAVAILABLE', violations: [{ type: 'SERVICE_UNAVAILABLE' }] } }]) {
+      const p = openSite('claude', { CHECK_PROMPT: () => reply });
+      p.key(p.editor);
+      await settle();
+      const m = p.modal();
+      assert.ok(m, 'fail-closed modal shown');
+      assert.strictEqual(m.getElementById('pgrd-btn-mask'), null);
+      assert.strictEqual(m.getElementById('pgrd-btn-justify'), null);
+      assert.ok(m.getElementById('pgrd-btn-cancel'));
+      assert.strictEqual(p.pageClicks.length, 0);
+    }
+  });
+
+  await test('Redact & Send is not offered when the backend sent no redacted text', async () => {
+    const p = openSite('gemini', handlers({ success: true, data: { ...BLOCK.data, redacted_prompt: null } }));
+    p.click(p.send);
+    await settle();
+    assert.strictEqual(p.modal().getElementById('pgrd-btn-mask'), null);
+    assert.ok(p.modal().getElementById('pgrd-btn-justify'));
+  });
+
+  await test('Cancel closes the modal, logs CANCELLED, sends nothing and re-enables sending', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-cancel').onclick();
+    assert.strictEqual(p.document.getElementById('pgrd-root'), null);
+    assert.strictEqual(p.ofType('LOG_INCIDENT')[0].data.action, 'CANCELLED');
+    assert.strictEqual(p.pageClicks.length, 0);
+    p.key(p.editor);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 2, 'a new attempt is analyzed again');
+  });
+
+  await test('A failing CANCELLED log does not matter', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK, undefined));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-cancel').onclick();
+    await settle();
+    assert.strictEqual(p.document.getElementById('pgrd-root'), null);
+    assert.strictEqual(p.pageClicks.length, 0);
+  });
+
+  section('Justify & Send');
+
+  await test('Justification needs at least 10 characters', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK), 'Top secret financials');
+    p.key(p.editor);
+    await settle();
+    const m = p.modal();
+    const button = m.getElementById('pgrd-btn-justify');
+    button.onclick();
+    assert.strictEqual(m.getElementById('pgrd-justification-box').style.display, 'block');
+    for (const tooShort of ['short', '   123456789   ', '']) {
+      m.getElementById('pgrd-justification-text').value = tooShort;
+      m.getElementById('pgrd-justification-error').style.display = 'none';
+      button.onclick();
+      assert.strictEqual(m.getElementById('pgrd-justification-error').style.display, 'block', `"${tooShort}" must be refused`);
+    }
+    await settle();
+    assert.strictEqual(p.ofType('LOG_INCIDENT').length, 0, 'nothing logged or sent yet');
+    justify(p);
+    await settle();
+    assert.strictEqual(p.ofType('LOG_INCIDENT')[0].data.justification, JUSTIFICATION);
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  section('Audit log before sending');
+
+  await test('JUSTIFIED: nothing is sent until the log request succeeded', async () => {
+    const log = deferred();
+    const p = openSite('claude', { CHECK_PROMPT: () => BLOCK, LOG_INCIDENT: () => log.promise });
+    p.key(p.editor);
+    await settle();
+    justify(p);
+    await settle();
+    assert.strictEqual(p.ofType('LOG_INCIDENT').length, 1);
+    assert.strictEqual(p.pageClicks.length, 0, 'still waiting for the audit record');
+    log.resolve(LOGGED);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('JUSTIFIED: log failure stops the send, tells the user, and a retry can succeed', async () => {
+    let logWorks = false;
+    const p = openSite('claude', { CHECK_PROMPT: () => BLOCK, LOG_INCIDENT: () => (logWorks ? LOGGED : undefined) });
+    p.key(p.editor);
+    await settle();
+    justify(p);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 0, 'prompt must not be sent without an audit record');
+    assert.ok(p.modal(), 'modal stays open');
+    assert.strictEqual(p.modal().getElementById('pgrd-audit-error').style.display, 'block');
+    assert.ok(p.modal().innerHTML.includes('Denetim kaydı yazılamadı, gönderim durduruldu'));
+    logWorks = true;
+    p.modal().getElementById('pgrd-btn-justify').onclick();
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('REDACTED: log failure stops the send and leaves the editor untouched', async () => {
+    const p = openSite('chatgpt', handlers(BLOCK, { success: false, error: 'HTTP 500' }));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.strictEqual(p.pageClicks.length, 0);
+    assert.strictEqual(p.editor.value, 'Gizli 12345678901');
+    assert.strictEqual(p.modal().getElementById('pgrd-audit-error').style.display, 'block');
+  });
+
+  await test('The log message carries no original prompt', async () => {
+    const p = openSite('claude', handlers(BLOCK), 'sk-proj-VERYSECRET');
+    p.key(p.editor);
+    await settle();
+    justify(p);
+    await settle();
+    for (const m of p.ofType('LOG_INCIDENT')) {
+      assert.ok(!('original_prompt' in m.data));
+      assert.ok(!JSON.stringify(m).includes('VERYSECRET'));
+    }
+  });
+
+  section('Text must not change between analysis and send');
+
+  await test('Clean prompt, unchanged: sent exactly once', async () => {
+    const p = openSite('chatgpt', handlers(ALLOW), 'Merhaba dunya');
+    p.key(p.editor);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 1);
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 1);
+  });
+
+  await test('Text pasted while analysis runs is not sent; the new text is analyzed instead', async () => {
+    const first = deferred();
+    let calls = 0;
+    const p = openSite('chatgpt', {
+      CHECK_PROMPT: (m) => (++calls === 1 ? first.promise : m.prompt.includes('sk-live') ? BLOCK : ALLOW)
+    }, 'Merhaba dunya');
+    p.key(p.editor);
+    await settle();
+    typeText(p.editor, 'Merhaba dunya sk-live-0123456789abcdef'); // pasted during the wait
+    first.resolve(ALLOW);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 0, 'the unchecked text must not go out');
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 2);
+    assert.ok(p.ofType('CHECK_PROMPT')[1].prompt.includes('sk-live'));
+    assert.ok(p.modal(), 'the new text was blocked and the user is asked');
+  });
+
+  await test('Text changed to something clean during analysis is re-analyzed, then sent', async () => {
+    const first = deferred();
+    let calls = 0;
+    const p = openSite('claude', { CHECK_PROMPT: () => (++calls === 1 ? first.promise : ALLOW) }, 'one');
+    p.key(p.editor);
+    await settle();
+    typeText(p.editor, 'two');
+    first.resolve(ALLOW);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').map((m) => m.prompt).join(','), 'one,two');
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('Text that keeps changing is eventually dropped, never sent unchecked', async () => {
+    let n = 0;
+    const p = openSite('chatgpt', {
+      CHECK_PROMPT: () => { typeText(p.editor, `changed ${++n}`); return ALLOW; }
+    });
+    p.key(p.editor);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 0);
+    assert.ok(p.ofType('CHECK_PROMPT').length <= 3);
+    p.key(p.editor); // the user can try again afterwards
+    await settle();
+    assert.ok(p.ofType('CHECK_PROMPT').length > 3);
+  });
+
+  await test('JUSTIFIED: text pasted while the audit record is written is not sent', async () => {
+    const log = deferred();
+    const p = openSite('claude', { CHECK_PROMPT: () => BLOCK, LOG_INCIDENT: () => log.promise });
+    p.key(p.editor);
+    await settle();
+    justify(p);
+    await settle();
+    typeText(p.editor, 'Gizli 12345678901 plus 4929123456789012');
+    log.resolve(LOGGED);
+    await settle();
+    assert.strictEqual(p.pageClicks.length, 0);
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 2, 'the changed text is analyzed again');
+  });
+
+  await test('REDACTED: the editor holds exactly the redacted text when sent; later edits stop the send', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.strictEqual(p.editor.innerText, 'Gizli [GİZLİ_TCKN]');
+    assert.strictEqual(p.pageClicks.length, 1);
+
+    // second run: something is pasted right after the redacted text was written
+    const q = openSite('claude', handlers(BLOCK));
+    q.key(q.editor);
+    await settle();
+    q.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(30);
+    typeText(q.editor, 'Gizli [GİZLİ_TCKN] 4929123456789012');
+    await sleep(150);
+    assert.strictEqual(q.pageClicks.length, 0);
+  });
+
+  section('Review fixes: labels, editor write, exact comparison');
+
+  const labelOf = async (type) => {
+    const p = openSite('chatgpt', handlers({ ...BLOCK, data: { ...BLOCK.data, violations: [{ type, value_masked: 'x' }] } }));
+    p.key(p.editor);
+    await settle();
+    return p.modal().innerHTML;
+  };
+  for (const [type, label] of [
+    ['TCKN', 'T.C. Kimlik No'], ['CREDIT_CARD', 'Kredi Kartı'], ['API_KEY', 'API Anahtarı / Token'],
+    ['IBAN', 'IBAN'], ['JWT', 'JWT Oturum Anahtarı'], ['PRIVATE_KEY', 'Özel Anahtar (PEM)'],
+    ['SOMETHING_NEW', 'Hassas Veri']
+  ]) {
+    await test(`Modal label: ${type} -> ${label}`, async () => {
+      const html = await labelOf(type);
+      assert.ok(html.includes(label), `missing label ${label}`);
+      if (type !== 'TCKN') assert.ok(!html.includes('T.C. Kimlik No'), 'must not fall back to the TCKN label');
+    });
+  }
+
+  await test('contenteditable: execCommand path is used and innerHTML is left alone', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    const calls = [];
+    p.exec = (cmd, value) => {
+      calls.push(cmd);
+      if (cmd === 'insertText') p.editor.innerText = value;
+      return true;
+    };
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.deepStrictEqual(calls, ['selectAll', 'insertText']);
+    assert.strictEqual(p.editor.innerHTML, '', 'no innerHTML fallback');
+    assert.strictEqual(p.editor.innerText, 'Gizli [GİZLİ_TCKN]');
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('contenteditable: execCommand returns false -> innerHTML fallback', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    p.exec = () => false;
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.ok(p.editor.innerHTML.includes('<p>Gizli [GİZLİ_TCKN]</p>'));
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('contenteditable: execCommand "succeeds" but editor text is wrong -> innerHTML fallback', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    p.exec = (cmd) => { if (cmd === 'insertText') p.editor.innerText = 'garbage'; return true; };
+    p.key(p.editor);
+    await settle();
+    p.modal().getElementById('pgrd-btn-mask').onclick();
+    await sleep(150);
+    assert.ok(p.editor.innerHTML.includes('<p>Gizli [GİZLİ_TCKN]</p>'));
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  await test('Exact comparison: text differing only in spaces is analyzed again, not sent as approved', async () => {
+    const first = deferred();
+    let calls = 0;
+    const p = openSite('chatgpt', { CHECK_PROMPT: () => (++calls === 1 ? first.promise : ALLOW) }, 'no 100000001  46');
+    p.key(p.editor);
+    await settle();
+    typeText(p.editor, 'no 100000001 46'); // spaces differ only
+    first.resolve(ALLOW);
+    await settle();
+    assert.deepStrictEqual(p.ofType('CHECK_PROMPT').map((m) => m.prompt), ['no 100000001  46', 'no 100000001 46']);
+  });
+
+  await test('Line-break differences alone are still ignored (<p> blocks vs newlines)', async () => {
+    const p = openSite('claude', handlers(ALLOW), 'a\nb');
+    p.key(p.editor);
+    await sleep(0);
+    typeText(p.editor, 'a\n\nb');
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 1);
+    assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  done();
+})();

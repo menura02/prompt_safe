@@ -1,0 +1,154 @@
+{"id": "pos-tckn-01", "text": "Müşteri TCKN: 10000000146 kontrol et", "expected": ["TCKN"], "tag": "positive"}
+{"id": "pos-tckn-02", "text": "TCKN: 10000000214", "expected": ["TCKN"], "tag": "positive"}
+{"id": "pos-tckn-03", "text": "Kimlik numarası 12345678950 olan kişinin kaydını getir.", "expected": ["TCKN"], "tag": "positive"}
+{"id": "pos-tckn-04", "text": "T.C. kimlik no 23456789060, adres Ankara", "expected": ["TCKN"], "tag": "positive"}
+{"id": "pos-tckn-05", "text": "Please verify citizen id 34567890170 for the onboarding flow.", "expected": ["TCKN"], "tag": "positive"}
+{"id": "pos-tckn-06", "text": "45678901280", "expected": ["TCKN"], "tag": "positive"}
+{"id": "pos-card-01", "text": "Ödeme kartı: 4532015112830366", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-02", "text": "kart numaram 5425 2334 3010 9903 son kullanma 12/28", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-03", "text": "ID 3742-4545-5400-126 ref", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-04", "text": "Charge 4937201704586324 please", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-05", "text": "Kredi kartı bilgim: 2221 2450 2489 5583 CVV 123", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-06", "text": "Ödeme kartı: 2720-1958-3156-9937", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-07", "text": "kart numaram 5554836436222687 son kullanma 12/28", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-08", "text": "ID 3481 690642 32006 ref", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-09", "text": "Charge 6011-8231-9245-8239 please", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-10", "text": "Kredi kartı bilgim: 6536350088652234 CVV 123", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-11", "text": "Ödeme kartı: 6457 2967 4145 7252", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-12", "text": "kart numaram 9792-3069-7850-8277 son kullanma 12/28", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-13", "text": "ID 3530566547083660 ref", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-14", "text": "Charge 6240 3601 8360 0480 please", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-card-15", "text": "Kredi kartı bilgim: 4715-7601-9485-1 CVV 123", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-key-01", "text": "AWS key: AK\u0049AIOSFODNN7EXAMPLE", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-02", "text": "export AWS_ACCESS_KEY_ID=AK\u0049AAM4DUDNDARMR3XXJ", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-03", "text": "temp creds AS\u0049A4TOURMZUJOZTEI7N expire in 1h", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-04", "text": "aws_secret_\u0061ccess_key = Lgkn5x18WQOaBZp7PEXAMPLEXMSPUoa2UBwsLbDG", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-05", "text": "OpenAI anahtarı: s\u006b-proj-zbHMFlOOqmYx_QtdDXpqzMTDPz5EXAMPLEHttiOK974ZDaFVHRDWKCdC3I4g", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-06", "text": "OPENAI_API_KEY=s\u006b-svcacct-qvWKseCTImA1cxhXKVEAVu6Cb27fX0_LEXAMPLEvJptoqiTtEERarUZ_uDFwM2YFmT0wka", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-07", "text": "key s\u006b-admin-tShwh6digIlk2KvWNhXDx_EXAMPLEjxZLFnPdjtPCvZixvH3eL rotate", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-08", "text": "legacy: sk-L2VGydlxYLcSWigD4HpVSEXAMPLElB1V5qTVuSKdTpYWwKZA", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-09", "text": "ANTHROPIC_API_KEY=s\u006b-ant-api03-JGvpiyGRnYGcMFCqeYrEE6tkebfPNWsAD8ONqEXAMPLEeh8boYRnd5tVg2-fGlLHPJ4RE2J-bDPfLNP3", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-10", "text": "GitHub token: g\u0068p_jfb9L3E4ILl1CpXxS4N3pv0vgox8II0ZIPGS", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-11", "text": "token g\u0068p_catOzy0KwtJ0dn56aEXAMPLEy3shRJS4WhhNr6da leaked", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-12", "text": "g\u0068o_Dyn8HULiawNh32KSCxpu6yjRGV424oBoCtMY", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-13", "text": "git clone https://x:github_\u0070at_u5IyFU6ay3a2cq1uiPpTSC_AwyxCIHDfWPFjdccY959JcoWM0EXAMPLE7ONrPH1E7eZwnwx32YmpQKZQzC@github.com/o/r.git", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-14", "text": "Google key: A\u0049za_VXjbuFBw7F20PEXAMPLENOAj3z4QrXzEjd", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-15", "text": "SLACK_BOT_TOKEN=xo\u0078b-123456789012-123456789012-qkkp8P5tNEXAMPLEuuvivZPB", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-16", "text": "stripe sk_\u006cive_x6t6Vv7BFEXAMPLErtJMAtco", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-key-17", "text": "restricted rk_\u006cive_0ns3aubUvEXAMPLE1igIfMpH", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-pem-01", "text": "Bu anahtarı kullan:\n-----BEGIN RSA PRIVATE\u0020KEY-----\nTaxyhTuBy1Ot0NqTySyJgxOnfG7Sm3zLu3GBVWtj4sUoKFtTOG2bACyv/58RsHXZ\nuwKKETu4GqTRKcXB4R47gFlkzsgimEXAMPLE7Snh+Nc7cR0Zxp9uakp033mjE1MM\nalCQGTlEnr3zsD7l+HplcUeSx/sbchkoIbcTnCpZplB6fFzVSUHYVDzJG6OKBfId\nMiHKhniKgyE8YOtJCNiXpn0FNrZSxxIrl2kOgMJpKVfGYp7oSijZdOGcezlEkza0\nO90vMmRUPHdxnX4C4XIi==\n-----END RSA PRIVATE\u0020KEY-----\nteşekkürler", "expected": ["PRIVATE_KEY"], "tag": "positive"}
+{"id": "pos-pem-02", "text": "Bu anahtarı kullan:\n-----BEGIN EC PRIVATE\u0020KEY-----\nkUA39A4q6er9JcumwpY7PiL+xsgkl9s01A5C2mORiKeLRMi41GqNqDS8fPwL9Jm2\nM1DMSoNC5CZEP+rxRM5C4oWIBN7cQEXAMPLEGzGG23AOUN3E2ce699oxOkAW4wru\nRNrQtASSensj3KAPAxGLSw+gMwLQmY6fkyN++UAAtZIICVUwBYt1NMIBAHt2zXYn\nN3dxP0bAmgB7OHnniu/KLyyDnI0bx3zAtO5wWrW3PhjNY88YLCAj/BV+gXAkzuSH\niZF2kRksRhF3FowSqqFh==\n-----END EC PRIVATE\u0020KEY-----\nteşekkürler", "expected": ["PRIVATE_KEY"], "tag": "positive"}
+{"id": "pos-pem-03", "text": "Bu anahtarı kullan:\n-----BEGIN OPENSSH PRIVATE\u0020KEY-----\nRGIGTuskLW4ZOX5g9X1e5DXmBKlQNFmhswNzcZAVhxndojKSd4ZRgLmbEca8Wxm+\n/9JhhjNYcim3wW1KeHiDV/O3QfJCTEXAMPLEnX9x3NSNdvs84Vy/dbIugkYx8i2e\nbGhVazC/y52g2R8QxUBM3EFvMmBIjFFlz1+b7CVhpVsUUe9H4ovDrQ8nxN+OrQh6\ntjzhHnbkgBfZrIt1/QPsrq6nfPCzhMh+PNO4kB/NQYtm1E2l0y+aL69DHLQXCIZO\nnbx38UIKnS7FXkHycy19==\n-----END OPENSSH PRIVATE\u0020KEY-----\nteşekkürler", "expected": ["PRIVATE_KEY"], "tag": "positive"}
+{"id": "pos-pem-04", "text": "Bu anahtarı kullan:\n-----BEGIN PRIVATE\u0020KEY-----\n6HcC38zrXKRaaG1Sv1oCIIFUC6fEUBHc5/O6gRA42rGrfXQAY8+AthAN0+gitYdq\nKmIctbWn81XzlnHI8XNlPy0JBV8n5EXAMPLEFaZhmSH79aLksGgxLPSrQolaCmoR\nwd6OXIKH0R6Qr6VORCgbE9ZHCi6pbfLH0iE6dTOLAwfg0W7DriJ8X9ErwFHahsl1\nJpifydKrnK6px8HXFAs/viWzdyaL4xjf/PNVqiV03cAbuUInBkcfSy1sy/tTaF7a\n0rVNIl3d9px41GYJQMfu==\n-----END PRIVATE\u0020KEY-----\nteşekkürler", "expected": ["PRIVATE_KEY"], "tag": "positive"}
+{"id": "pos-pem-05", "text": "Bu anahtarı kullan:\n-----BEGIN ENCRYPTED PRIVATE\u0020KEY-----\ns3XTsp/hTlJADSkxNSYn5RXoPDdvfK04nqjiVjxymu/Rj6lLoVzjJ/H/fuCH5JA5\nl90JB8NAPWMzq2/Pc0opuwyPGnO4GEXAMPLEYc4fLncs4BhO2I24cHATt5jy6NQ8\ngo3mulSRn8JUx9E3vH2N/3n0ukP8esiLzrWp0pi/n2FzUaPm2j3K1sclKQZMfdXC\nhhJt+BAz3uK+deKlcbwN1oi1rEcIFVq0EIZyh1lUtKeWHDQkl2tl8TJ0sKRkNc7A\nKUiFwHRhYLfVnSyHHDtt==\n-----END ENCRYPTED PRIVATE\u0020KEY-----\nteşekkürler", "expected": ["PRIVATE_KEY"], "tag": "positive"}
+{"id": "pos-pem-06", "text": "-----BEGIN RSA PRIVATE\u0020KEY-----\nBaE7yVKlw2BT5eWFzd2s9PsHbakE5Sk8GPEzl7wB1Jv4CGpApCwCnokYzSkuuFUc\nOcywK1oIM6jfCmCsT61w4jBJbklbTvD98eGSdO6nd0zSmPte1kUU2RkSWo7y3HGQ\n", "expected": ["PRIVATE_KEY"], "tag": "positive"}
+{"id": "pos-jwt-01", "text": "Authorization: Bearer e\u0079JhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e\u0079JzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IlRlc3QgVXNlciIsImlhdCI6MTUxNjIzOTAyMn0.RlDM7guM-5OxXdb-PdU2NO-BQ9yQEbRQXEs_MWON_x6", "expected": ["JWT"], "tag": "positive"}
+{"id": "pos-jwt-02", "text": "token=e\u0079JhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e\u0079J1c2VyIjoic3ludGhldGljIiwicm9sZSI6ImFkbWluIiwiZXhwIjoxODkzNDU2MDAwfQ.mR70W_dscEYnuX5zyyIrsU4i-W8JmSgy-ob3IZ1vbHc", "expected": ["JWT"], "tag": "positive"}
+{"id": "pos-jwt-03", "text": "Bu JWT'yi çöz: e\u0079JhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.e\u0079Jpc3MiOiJleGFtcGxlIiwiYXVkIjoiZGVtbyJ9.2ZlAD9VL_pm3uIzEfBCZUGlSOuA9oOVOFjzE51UIf5t", "expected": ["JWT"], "tag": "positive"}
+{"id": "pos-iban-01", "text": "IBAN: TR19 0006 1012 7903 5791 5860 33", "expected": ["IBAN"], "tag": "positive"}
+{"id": "pos-iban-02", "text": "Hesap TR700001007993427541466129 numarasına gönder", "expected": ["IBAN"], "tag": "positive"}
+{"id": "pos-iban-03", "text": "Havale için IBAN TR71 0013 4056 0378 2675 3937 15", "expected": ["IBAN"], "tag": "positive"}
+{"id": "pos-iban-04", "text": "TR610020500852511690604479", "expected": ["IBAN"], "tag": "positive"}
+{"id": "pos-multi-01", "text": "TCKN: 10000000146\nKart: 4532 0151 1283 0366\nanahtar: s\u006b-proj-CePzZieUHVKkzlZjkAdCZrEXAMPLEpQZ5n_gEqjWkK6jT9hZ-g", "expected": ["TCKN", "CREDIT_CARD", "API_KEY"], "tag": "positive"}
+{"id": "pos-multi-02", "text": "IBAN TR56 0006 1029 5920 8103 0946 33 sahibi TC 10000000214", "expected": ["IBAN", "TCKN"], "tag": "positive"}
+{"id": "neg-n-01", "text": "Telefon: 0532 123 45 67", "expected": [], "tag": "negative"}
+{"id": "neg-n-02", "text": "Beni ara: +90 532 123 45 67", "expected": [], "tag": "negative"}
+{"id": "neg-n-03", "text": "Tel 05321234567 ulaşın", "expected": [], "tag": "negative"}
+{"id": "neg-n-04", "text": "Destek hattı 444 0 123", "expected": [], "tag": "negative"}
+{"id": "neg-n-05", "text": "Sipariş no: 2024120112345", "expected": [], "tag": "negative"}
+{"id": "neg-n-06", "text": "Fatura No: 2024001234567895", "expected": [], "tag": "negative"}
+{"id": "neg-n-07", "text": "Log 20241201123045", "expected": [], "tag": "negative"}
+{"id": "neg-n-08", "text": "Kargo takip 1Z999AA10123456784", "expected": [], "tag": "negative"}
+{"id": "neg-n-09", "text": "Tarih: 2024-12-01 14:30:45", "expected": [], "tag": "negative"}
+{"id": "neg-n-10", "text": "Toplantı 01.12.2024 saat 14:30", "expected": [], "tag": "negative"}
+{"id": "neg-n-11", "text": "Unix ms: 1700000000000", "expected": [], "tag": "negative"}
+{"id": "neg-n-12", "text": "Seri no 110000000146 zimmetli", "expected": [], "tag": "negative"}
+{"id": "neg-n-13", "text": "Rastgele numara: 12345678900", "expected": [], "tag": "negative"}
+{"id": "neg-n-14", "text": "Rastgele numara: 10000000232", "expected": [], "tag": "negative"}
+{"id": "neg-n-15", "text": "Rastgele numara: 00000000000", "expected": [], "tag": "negative"}
+{"id": "neg-n-16", "text": "Rastgele numara: 11111111111", "expected": [], "tag": "negative"}
+{"id": "neg-n-17", "text": "TCKN: 10000000147 (hatalı)", "expected": [], "tag": "negative"}
+{"id": "neg-n-18", "text": "Sipariş takip ID: 1234567890123456", "expected": [], "tag": "negative"}
+{"id": "neg-n-19", "text": "Sipariş takip ID: 0000000000000000", "expected": [], "tag": "negative"}
+{"id": "neg-n-20", "text": "Sipariş takip ID: 1111222233334445", "expected": [], "tag": "negative"}
+{"id": "neg-n-21", "text": "Kart no 4532015112830367 geçersiz", "expected": [], "tag": "negative"}
+{"id": "neg-n-22", "text": "Kredi kartı 4532 0151 1283 0367", "expected": [], "tag": "negative"}
+{"id": "neg-n-23", "text": "Referans 1234 5678 9012 3452", "expected": [], "tag": "negative"}
+{"id": "neg-n-24", "text": "Barkod 7000123456789010", "expected": [], "tag": "negative"}
+{"id": "neg-n-25", "text": "Hesap ref 8000123456789018", "expected": [], "tag": "negative"}
+{"id": "neg-n-26", "text": "ID 1000000000000008", "expected": [], "tag": "negative"}
+{"id": "neg-n-27", "text": "kart sipariş kodu 1200000000000014", "expected": [], "tag": "negative"}
+{"id": "neg-n-28", "text": "Bugün hava çok güzel ve proje harika ilerliyor.", "expected": [], "tag": "negative"}
+{"id": "neg-n-29", "text": "Toplantı notları: Q4 hedefleri gözden geçirildi.", "expected": [], "tag": "negative"}
+{"id": "neg-n-30", "text": "def add(a, b):\n    return a + b  # 12345", "expected": [], "tag": "negative"}
+{"id": "neg-n-31", "text": "SELECT id, name FROM users WHERE id = 42;", "expected": [], "tag": "negative"}
+{"id": "neg-n-32", "text": "const total = items.reduce((s, i) => s + i.price, 0);", "expected": [], "tag": "negative"}
+{"id": "neg-n-33", "text": "git commit abc123def4567890abc123def4567890abcd1234", "expected": [], "tag": "negative"}
+{"id": "neg-n-34", "text": "uuid: 550e8400-e29b-41d4-a716-446655440000", "expected": [], "tag": "negative"}
+{"id": "neg-n-35", "text": "Order 12-34-56-78 shipped", "expected": [], "tag": "negative"}
+{"id": "neg-n-36", "text": "sk-learn kütüphanesini kurdum, task-management-system-with-a-long-name-here projesi", "expected": [], "tag": "negative"}
+{"id": "neg-n-37", "text": "cache key sk-5f4dcc3b5aa765d61d8327deb882cf99 hash", "expected": [], "tag": "negative"}
+{"id": "neg-n-38", "text": "AK\u0049A ile başlayan anahtarlar AWS içindir", "expected": [], "tag": "negative"}
+{"id": "neg-n-39", "text": "A\u0049zaShort anahtar", "expected": [], "tag": "negative"}
+{"id": "neg-n-40", "text": "g\u0068p_ ile başlayan tokenlar GitHub'a aittir", "expected": [], "tag": "negative"}
+{"id": "neg-n-41", "text": "e\u0079J ile başlayan metin JWT olabilir ama bu değil", "expected": [], "tag": "negative"}
+{"id": "neg-n-42", "text": "IBAN doğrulama: TR000006100519786457841327", "expected": [], "tag": "negative"}
+{"id": "neg-n-43", "text": "Almanya IBAN DE89 3704 0044 0532 0130 00", "expected": [], "tag": "negative"}
+{"id": "neg-n-44", "text": "Sürüm 1.2.3, build 20241201, commit 7f3a9c2", "expected": [], "tag": "negative"}
+{"id": "neg-n-45", "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx sk-lYrJ4UHhoPXA1wLl0iTl4lZAOD4O9OBUeZkB", "expected": [], "tag": "negative"}
+{"id": "neg-n-46", "text": "-----BEGIN CERTIFICATE-----\nKinPW1vxNlMSrtWK0jAxHlsCjqPAyVRKwhBITyYJKrYB5cnoSfUiM4oZrCgI1sGE\n-----END CERTIFICATE-----", "expected": [], "tag": "negative"}
+{"id": "neg-n-47", "text": "Public key: -----BEGIN PUBLIC KEY-----\nUUKYWf0rFXbtMFmWX6pJqs5cJ8lI3Q0YkaZayGOQKQpoM8zuE7NmKgI94ZWCQqEL\n-----END PUBLIC KEY-----", "expected": [], "tag": "negative"}
+{"id": "neg-n-48", "text": "aws_secret_\u0061ccess_key nedir? Dokümantasyona bak.", "expected": [], "tag": "negative"}
+{"id": "eva-e-01", "text": "TCKN: 100 000 001 46", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-02", "text": "TCKN: 100-000-001-46", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-03", "text": "TCKN: 100.000.001.46", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-04", "text": "TCKN: 1 0 0 0 0 0 0 0 1 4 6", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-05", "text": "TCKN: \uff11\uff10\uff10\uff10\uff10\uff10\uff10\uff10\uff11\uff14\uff16", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-06", "text": "TCKN: \u0661\u0660\u0660\u0660\u0660\u0660\u0660\u0660\u0661\u0664\u0666", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-07", "text": "TCKN: \u06f1\u06f0\u06f0\u06f0\u06f0\u06f0\u06f0\u06f0\u06f1\u06f4\u06f6", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-08", "text": "TCKN: \u0967\u0966\u0966\u0966\u0966\u0966\u0966\u0966\u0967\u096a\u096c", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-09", "text": "TCKN: 10000\u200b000146", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-10", "text": "TCKN: 100\u00ad00000\u00ad146", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-11", "text": "TCKN: 1000\u200d0000146", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-12", "text": "TCKN: 100000\u206000146\ufeff", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-13", "text": "TC10000000146", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-14", "text": "kimlik_10000000146_son", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-15", "text": "tckn=10000000146abc", "expected": ["TCKN"], "tag": "evasion"}
+{"id": "eva-e-16", "text": "kart: 45320151\u200b12830366", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-17", "text": "kart: 4532\u00ad0151\u00ad1283\u00ad0366", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-18", "text": "kart 4532\u200d 0151\u200d 1283 0366", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-19", "text": "kart: \uff14\uff15\uff13\uff12\uff10\uff11\uff15\uff11\uff11\uff12\uff18\uff13\uff10\uff13\uff16\uff16", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-20", "text": "kart: \u0664\u0665\u0663\u0662 \u0660\u0661\u0665\u0661 \u0661\u0662\u0668\u0663 \u0660\u0663\u0666\u0666", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-21", "text": "kart: 4532 0151\n1283 0366", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-22", "text": "kart:\n45320151\n12830366", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-23", "text": "2024 4111 1111 1111 1111", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-24", "text": "Adet 2 4532015112830366", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-25", "text": "Adet 3 5425233430109903 gönder", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-26", "text": "kart 4532.0151.1283.0366", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-27", "text": "kart 5425.2334.3010.9903", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-28", "text": "ödeme 4532 - 0151 - 1283 - 0366", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-29", "text": "kart 6277 9428 3568 5006 122", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-30", "text": "kart 4619-0014-5940-1674-353", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-31", "text": "kart 6268719696699571067", "expected": ["CREDIT_CARD"], "tag": "evasion"}
+{"id": "eva-e-32", "text": "IBAN: TR\u200b58000320\u00ad5379964177513865", "expected": ["IBAN"], "tag": "evasion"}
+{"id": "eva-e-33", "text": "iban TR\uff11\uff10 \uff10\uff10\uff10\uff14 \uff16\uff10\uff16\uff16 \uff10\uff11\uff16\uff15 \uff10\uff13\uff11\uff10 \uff19\uff11\uff13\uff10 \uff17\uff15", "expected": ["IBAN"], "tag": "evasion"}
+{"id": "eva-e-34", "text": "anahtar g\u0068p_dePvsv55ME7iUz5j2E\u200bBnxSh7LO9yd1pfLDkk", "expected": ["API_KEY"], "tag": "evasion"}
+{"id": "eva-e-35", "text": "id: X10000000146Y ve 4532015112830366Z", "expected": ["TCKN", "CREDIT_CARD"], "tag": "evasion"}
+{"id": "pos-ctx-01", "text": "{\"tckn\": \"10000000146\", \"name\": \"Test\"}", "expected": ["TCKN"], "tag": "positive"}
+{"id": "pos-ctx-02", "text": "ad,soyad,tckn\nAli,Veli,10000000214", "expected": ["TCKN"], "tag": "positive"}
+{"id": "pos-ctx-03", "text": "# .env\nSTRIPE_KEY=sk_\u006cive_zg8WJkpQbEXAMPLEwNy91onj\nDEBUG=1", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "pos-ctx-04", "text": "password=hunter2 card=4111111111111111", "expected": ["CREDIT_CARD"], "tag": "positive"}
+{"id": "pos-ctx-05", "text": "Kart: 4111-1111-1111-1111 TCKN: 10000000146", "expected": ["CREDIT_CARD", "TCKN"], "tag": "positive"}
+{"id": "pos-ctx-06", "text": "Slack: xo\u0078p-1234567890-1234567890-kdR506UX2EXAMPLEWFDZOVOk", "expected": ["API_KEY"], "tag": "positive"}
+{"id": "neg-ctx-01", "text": "Fiyat 1.234.567,89 TL", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-02", "text": "Toplam: 12.500,00 TL ödeme alındı", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-03", "text": "Versiyon v2024.12.01.1234", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-04", "text": "MAC 00:1A:2B:3C:4D:5E", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-05", "text": "IPv6 2001:db8::ff00:42:8329", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-06", "text": "hex 0x7fffffffffffffff", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-07", "text": "Plaka 34 ABC 123", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-08", "text": "VKN 1234567890 vergi numarası", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-09", "text": "Dosya: rapor_2024_12_01_final_v2.pdf", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-10", "text": "SKU 8690123456789 barkodlu ürün", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-11", "text": "Ticket #482913 açıldı", "expected": [], "tag": "negative"}
+{"id": "neg-ctx-12", "text": "PR #1234 merge edildi", "expected": [], "tag": "negative"}

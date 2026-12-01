@@ -1,14 +1,15 @@
-# 🛡️ PromptSafe (Enterprise Shadow AI DLP PoC v0.9.0)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.13.1)
 
+[![CI](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml/badge.svg)](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Python: 3.10+](https://img.shields.io/badge/Python-3.10%2B-brightgreen.svg)](https://www.python.org/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115%2B-009688.svg)](https://fastapi.tiangolo.com/)
+[![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-brightgreen.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.128-009688.svg)](https://fastapi.tiangolo.com/)
 [![Chrome Extension: Manifest V3](https://img.shields.io/badge/Chrome%20Extension-Manifest%20V3-informational.svg)](https://developer.chrome.com/docs/extensions/mv3/intro/)
-[![Security: AES--256--Fernet](https://img.shields.io/badge/Security-AES--256--Fernet-critical.svg)](#security-principles)
+[![Security: Fernet](https://img.shields.io/badge/Security-Fernet%20(AES--128--CBC%20%2B%20HMAC)-critical.svg)](#-security-principles--key-mechanisms)
 
-**PromptSafe** is an enterprise-grade Proof-of-Concept (PoC) Data Loss Prevention (DLP) system designed to detect, intercept, sanitize, and audit sensitive data before it leaks into Shadow AI web interfaces (such as **ChatGPT**, **Claude**, and **Gemini**).
+**PromptSafe** is a Proof-of-Concept (PoC) Data Loss Prevention (DLP) system, not a production-ready product, designed to detect, intercept, sanitize, and audit sensitive data before it leaks into Shadow AI web interfaces (such as **ChatGPT**, **Claude**, and **Gemini**).
 
-The solution couples a lightweight **Google Chrome Extension (Manifest V3)** with a high-performance **Python FastAPI Backend**, **DLP Detection Engine**, and an **AES-256 encrypted SQLite Audit Store & Incident Dashboard**.
+The solution couples a lightweight **Google Chrome Extension (Manifest V3)** with a high-performance **Python FastAPI Backend**, **DLP Detection Engine**, and a **Fernet-encrypted (AES-128-CBC + HMAC-SHA256) SQLite Audit Store & Incident Dashboard**.
 
 ---
 
@@ -28,7 +29,10 @@ The solution couples a lightweight **Google Chrome Extension (Manifest V3)** wit
    - [Action 3: İptal (Cancel)](#action-3-iptal-cancel)
 7. [Fail-Closed Security Demonstration](#-fail-closed-security-demonstration)
 8. [Incident Audit Dashboard](#-incident-audit-dashboard)
-9. [Automated Test Suite & Verification](#-automated-test-suite--verification)
+9. [Detection Quality](#-detection-quality)
+10. [Automated Test Suite & Verification](#-automated-test-suite--verification)
+11. [Compliance Notes](#-compliance-notes-poc)
+12. [Known Limitations / Bilinen Sınırlar](#-known-limitations--bilinen-sınırlar)
 
 ---
 
@@ -47,7 +51,7 @@ graph TB
         API["main.py<br/>FastAPI Router"]
         AN["analyzer.py<br/>DLP Detection Engine"]
         DB["database.py<br/>SQLite Audit Store"]
-        ENC["encryption.py<br/>AES-256 Fernet"]
+        ENC["encryption.py<br/>Fernet (AES-128-CBC + HMAC)"]
         DASH["dashboard.html<br/>Jinja2 Template"]
         API --> AN
         API --> DB
@@ -78,7 +82,7 @@ sequenceDiagram
     participant CS as content.js
     participant BG as background.js
     participant API as FastAPI
-    participant DB as SQLite + AES-256
+    participant DB as SQLite + Fernet
 
     U->>CS: Writes prompt + Enter/Click
     CS->>CS: Captured at event capture phase<br/>stopImmediatePropagation()
@@ -111,7 +115,7 @@ sequenceDiagram
         end
         
         BG->>API: POST /api/log {incident_data}
-        API->>DB: Encrypt and save with AES-256
+        API->>DB: Encrypt (Fernet) and save
     end
 ```
 
@@ -119,7 +123,7 @@ sequenceDiagram
 
 ## 🔒 Security Principles & Key Mechanisms
 
-1. **Zero-Trust Client Interception**:
+1. **Client-Side Interception**:
    - Prompts are intercepted at the **DOM Capture Phase** (`addEventListener(..., true)`) before reaching single-page application event handlers (e.g., React, ProseMirror, Quill).
    - Event propagation is halted immediately (`e.preventDefault()`, `e.stopImmediatePropagation()`).
 
@@ -129,14 +133,26 @@ sequenceDiagram
 
 3. **Strict Fail-Closed Enforcement**:
    - If the backend inspection service is unreachable, crashing, or returns a 500 error, the extension defaults to **blocking the prompt submission entirely**.
-   - No uninspected sensitive data can ever leak to the LLM during network partitions or backend outages.
+   - Submissions are not allowed through uninspected during backend outages (within the limits listed under Known Limitations).
 
-4. **Shadow DOM Isolation**:
-   - The security warning modal is injected into a closed/isolated **Shadow Root** (`element.attachShadow({ mode: 'open' })`), completely preventing host website styles from altering the modal appearance or hijacking button events.
+4. **Shadow DOM (closed Shadow Root)**:
+   - The security warning modal is injected into a **closed Shadow Root** (`element.attachShadow({ mode: 'closed' })`). This keeps host website styles from altering the modal appearance and makes it harder for page scripts to reach the modal's DOM or button events; it is a hardening measure, not a hard security boundary.
 
-5. **AES-256 Field-Level At-Rest Encryption**:
-   - Sensitive audit fields (`original_prompt`, `justification`) stored in SQLite are encrypted using **AES-256-CBC with HMAC-SHA256 authentication (Fernet)**.
-   - Database files stolen at rest will not reveal any user prompts or business justifications.
+5. **Field-Level At-Rest Encryption (Fernet)**:
+   - **Data minimization:** the raw prompt is never stored. The audit log keeps the masked violations, the redacted prompt, and the business justification. (An unsalted hash was tried and removed: short prompts such as "TCKN: ..." can be brute-forced from it.)
+   - The redacted prompt and justification are encrypted in SQLite with **Fernet (AES-128-CBC + HMAC-SHA256 authentication)**. A corrupt key file stops the service instead of silently creating a new key (which would make old records unreadable).
+   - A copy of the database file alone does not reveal prompts or justifications; note that the encryption key currently lives on the same machine as the DB (see [Known Limitations](#-known-limitations--bilinen-sınırlar)).
+
+---
+
+### Local API protection
+
+The backend listens on loopback only and has no CORS. Two checks run on every request:
+
+1. **Host allowlist** (`127.0.0.1:8000`, `localhost:8000`): blocks DNS rebinding, where an attacker's domain resolves to 127.0.0.1.
+2. **`X-PromptSafe-Client: extension` header on `/api/*`**: a custom header forces a CORS preflight, which fails because no CORS is configured, so web pages (including the AI sites themselves) cannot call or read the API. The extension's service worker has `host_permissions` for localhost and adds the header itself.
+
+Other processes on the same machine are outside this threat model (see Known Limitations).
 
 ---
 
@@ -146,27 +162,37 @@ sequenceDiagram
 promptsafe/
 ├── backend/
 │   ├── analyzer.py                 # DLP Detection Engine (TCKN, Credit Cards, API Keys, Redaction)
-│   ├── database.py                 # SQLite Audit Logging store with AES-256 field encryption
-│   ├── encryption.py               # AES-256 Fernet cryptography provider
-│   ├── main.py                     # FastAPI web application, REST endpoints, CORS & Dashboard
+│   ├── database.py                 # SQLite Audit Logging store with Fernet field encryption
+│   ├── encryption.py               # Fernet (AES-128-CBC + HMAC-SHA256) cryptography provider
+│   ├── main.py                     # FastAPI web application, REST endpoints, request guards & Dashboard
 │   ├── requirements.txt            # Python dependencies (FastAPI, Uvicorn, Cryptography, Jinja2, Pytest)
 │   ├── templates/
 │   │   └── dashboard.html          # Incident Response & Audit Web Console (Jinja2)
+│   ├── version.py                  # Single-source version string
 │   └── tests/
-│       ├── test_analyzer.py        # 14 unit tests covering DLP detection algorithms & edge cases
-│       ├── test_backend.py         # 12 integration tests for endpoints, DB & encryption
-│       ├── test_adversarial.py     # 14 stress tests (120 threads, SQLi, XSS, fuzzing)
-│       ├── test_extension.js       # 13 automated unit tests for Manifest V3 & content scripts
-│       └── test_extension_adversarial.js # 7 adversarial stress tests for extension runtime
+│       ├── test_analyzer.py        # Unit tests for DLP detection algorithms & edge cases
+│       ├── test_detection.py       # Evasion, new secret types, performance, eval regression
+│       ├── test_api_security.py    # Host/header guards, schemas, no raw prompt at rest
+│       ├── test_backend.py         # Integration tests for endpoints, DB & encryption
+│       └── test_adversarial.py     # Stress tests (concurrency, SQLi, XSS, fuzzing)
 ├── extension/
 │   ├── manifest.json               # Chrome Extension Manifest V3 configuration
 │   ├── background.js               # Service Worker Broker & Fail-Closed gatekeeper
 │   ├── content.js                  # DOM capture interceptor & Shadow DOM UI injection
-│   └── styles.css                  # Scoped modal styles (pgrd- namespace)
+│   ├── styles.css                  # Scoped modal styles (pgrd- namespace)
+│   └── tests/
+│       └── *.test.js               # Node.js tests for Manifest V3, content scripts & fail-closed behavior
+├── eval/
+│   ├── dataset.jsonl               # Labeled synthetic eval set (154 prompts)
+│   ├── holdout.jsonl               # Independent holdout set (94 prompts, written blind to the analyzer)
+│   └── run_eval.py                 # Precision / recall report and CI gate
+├── .github/workflows/ci.yml        # CI: pytest (3.12, 3.13), eval gates, extension tests
 ├── docs/
 │   ├── ARCHITECTURE.md             # Interface contracts, feature inventory & milestones
 │   └── design/
 │       └── implementation_plan.md  # Original technical specification & design document
+├── CHANGELOG.md                    # Release notes
+├── pytest.ini                      # Pytest configuration (points at backend/tests)
 ├── .gitignore                      # Git ignore rules
 ├── LICENSE                         # MIT License
 └── README.md                       # Project documentation & user guide
@@ -177,7 +203,7 @@ promptsafe/
 ## 🚀 Installation & Setup
 
 ### Prerequisites
-- **Python 3.10+** (Tested on Python 3.10, 3.11, 3.12, 3.13)
+- **Python 3.12+** (tested on 3.12, 3.13, 3.14)
 - **Node.js 18+** (For executing extension unit tests)
 - **Google Chrome** or any Chromium-based browser (Edge, Brave, Arc)
 
@@ -224,12 +250,16 @@ promptsafe/
    uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 
    # Option B: Run from project root
-   python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --reload
+   python -m uvicorn main:app --app-dir backend --host 127.0.0.1 --port 8000 --reload
    ```
 
 6. Confirm the Backend is running:
-   - Open [http://localhost:8000/api/health](http://localhost:8000/api/health) in your browser.
-   - Expected response: `{"status": "ok", "version": "1.0.0"}`
+   - `/api/*` endpoints only answer requests that carry the `X-PromptSafe-Client: extension` header
+     (the extension adds it; a web page cannot, see [Local API protection](#local-api-protection)):
+     ```bash
+     curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
+     ```
+   - Expected response: `{"status":"ok","version":"0.13.1"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -244,7 +274,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.9.0`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.13.1`.
 
 ---
 
@@ -278,7 +308,7 @@ The DLP engine uses real algorithmic validators (Mod10/Mod11 and Luhn checksums)
 | `sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` | OpenAI API Key | `sk-proj-[A-Za-z0-9_-]{40,}` |
 | `AKIAIOSFODNN7EXAMPLE` | AWS Access Key | `AKIA[0-9A-Z]{16}` |
 | `ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij` | GitHub Personal Token | `ghp_[A-Za-z0-9]{36}` |
-| `AIzaSyA1234567890abcdefghijklmnopqrstuvwx` | Google Cloud API Key | `AIza[0-9A-Za-z\\-_]{35}` |
+| `AIzaSyA-EXAMPLE000000000000000000000000` | Google Cloud API Key | `AIza[0-9A-Za-z\\-_]{35}` |
 
 ---
 
@@ -374,13 +404,45 @@ Open **[http://localhost:8000/dashboard](http://localhost:8000/dashboard)** in y
 - **Interactive Audit Incident Table**:
   - Chronological view of all intercepted events with timestamps, target AI platform, detected categories, and risk scores.
 - **Forensic Modal & On-The-Fly Decryption**:
-  - Clicking any incident row opens the forensic inspector modal, displaying decrypted prompts and business justifications in real-time.
+  - Clicking any incident row opens the forensic inspector modal, displaying the redacted prompt and the business justification.
+
+---
+
+## 📏 Detection Quality
+
+Detected types: **TCKN** (mod-10/11 checksum), **payment cards** (Luhn + brand prefix and length; context keywords raise confidence),
+**TR IBAN** (mod-97), **API keys** (AWS, OpenAI, Anthropic, GitHub, Google, Slack, Stripe), **JWT**, **PEM private keys**.
+Text is normalized first (NFKC, full-width and other Unicode digits, zero-width characters removed) and masks are applied to the original text.
+
+Two fully synthetic, labeled datasets are used. Each prompt lists the categories it really contains; `eval/run_eval.py`
+compares that set with what the analyzer reports and computes precision / recall per category.
+
+- `eval/dataset.jsonl` (154 prompts: positives, hard negatives such as phone / order / invoice numbers, evasion attempts). Written by the same developer as the analyzer, so it is a regression set, not an unbiased score.
+- `eval/holdout.jsonl` (94 prompts) was written by a separate tester **without access to the analyzer or the first dataset** and frozen afterwards. Its misses are documented, not tuned away. This is the number to quote.
+
+| Overall (micro) | v0.9.1 analyzer | v0.13.0 analyzer |
+|---|---|---|
+| Holdout precision | 0.875 | **0.968** |
+| Holdout recall | 0.444 | **0.968** |
+| Internal set precision / recall | 0.788 / 0.414 | 1.000 / 1.000 |
+| Internal set false-positive rate on hard negatives | 16.7% | 0% |
+
+Remaining holdout errors: a TCKN and an IBAN split across lines at a non-group boundary (missed), and placeholder keys such as
+`AKIAXXXXXXXXXXXXXXXX` / `ghp_xxxx…` (flagged). One holdout row (dash-separated IBAN) was fixed by a code-review finding that
+reported the same gap independently.
+
+```bash
+python eval/run_eval.py                                   # internal set
+python eval/run_eval.py --dataset eval/holdout.jsonl      # independent holdout
+```
+
+CI fails if internal precision/recall drop below 0.97 or holdout below 0.9.
 
 ---
 
 ## 🧪 Automated Test Suite & Verification
 
-The project includes comprehensive test suites spanning unit tests, integration tests, adversarial stress tests, and browser DOM simulation tests.
+The project includes test suites spanning unit tests, integration tests, adversarial stress tests, and browser DOM simulation tests. Test counts change between releases, so run the suites to see current results.
 
 ### Running Backend & Detection Tests (Pytest)
 
@@ -388,41 +450,62 @@ Ensure your Python virtual environment is activated:
 
 ```bash
 # 1. Run DLP Detection Engine Unit Tests (TCKN, Luhn, API keys, Context scoring)
-pytest tests/test_analyzer.py -v
+pytest backend/tests/test_analyzer.py -v
 
 # 2. Run Backend & Subsystem Integration Tests (Endpoints, Encryption, SQLite)
-pytest tests/test_backend.py -v
+pytest backend/tests/test_backend.py -v
 
 # 3. Run Adversarial Stress Tests (120 concurrent threads, SQLi, XSS, fuzzing)
-pytest tests/test_adversarial.py -v
+pytest backend/tests/test_adversarial.py -v
 
 # 4. Run All Pytest Suites at once
-pytest tests/ -v
+pytest -v
 ```
 
-*(Note: Pytest tests can also be executed via `pytest backend/tests/test_analyzer.py` directly).*
+*(Run from the repository root; `pytest.ini` points pytest at `backend/tests`.)*
 
 ### Running Chrome Extension Tests (Node.js)
 
 ```bash
-# 1. Run Extension Core Unit Tests (Manifest V3, Service Worker Broker, Site Adapters)
-node backend/tests/test_extension.js
-
-# 2. Run Extension Adversarial & Boundary Tests (Polyglot XSS, Race Conditions, Fail-Closed)
-node backend/tests/test_extension_adversarial.js
-
-# 3. Run Empirical Challenger Verification Suite
-node backend/tests/test_extension_failclosed.js
+# bash (macOS / Linux / Git Bash): run every extension test file
+for f in extension/tests/*.test.js; do node "$f"; done
 ```
 
+```powershell
+# Windows (PowerShell)
+Get-ChildItem extension/tests/*.test.js | ForEach-Object { node $_.FullName }
+```
+
+The extension tests cover Manifest V3 config, the Service Worker broker, site adapters, adversarial/boundary cases (polyglot XSS, race conditions) and fail-closed behavior.
+
 ---
 
-## 📜 Compliance & Enterprise Readiness
+## 📜 Compliance Notes (PoC)
 
-- **KVKK / GDPR Alignment**: Guarantees zero leakage of National IDs (TCKN) and personally identifiable information to public AI models.
-- **PCI-DSS Scope Reduction**: Prevents payment card PAN transmission to untrusted third-party endpoints.
-- **SOC 2 Type II Audit Trails**: Comprehensive, encrypted, immutable SQLite audit trails with justification forensics.
+PromptSafe is a proof of concept and carries no compliance certification. The points below describe what it is meant to help with, not guarantees.
+
+- **KVKK / GDPR**: Helps reduce the chance that National IDs (TCKN) and similar personal data reach public AI models, within the detection limits listed below.
+- **PCI-DSS**: Helps reduce payment card PAN transmission to third-party AI endpoints; it does not make a system PCI-DSS compliant.
+- **Audit record (denetim kaydı)**: Incidents are stored in SQLite with encrypted prompt/justification fields. The log is **not tamper-proof**: there is no immutability guarantee, hash chaining or write-once storage, and anyone with write access to the DB file can alter it. It is not a SOC 2 Type II control.
 
 ---
 
-*Developed for Enterprise Shadow AI Governance and Data Protection.*
+## ⚠️ Known Limitations / Bilinen Sınırlar
+
+- Detection is regex + checksum based (TCKN, Luhn, key patterns); there is no context understanding or ML/NER, so both false negatives and false positives occur.
+- File attachments, drag-and-drop, long pastes that the site converts to an attachment, and the message-edit flow are **not inspected**.
+- Site DOM selectors can break when ChatGPT, Claude or Gemini change their UI. If no selector matches, the page works normally and nothing is inspected (fail-open at the DOM level; fail-closed applies once a prompt is captured). Claude's send button is matched by its English `aria-label`, so a localized UI may let mouse clicks through (Enter is still captured).
+- The redaction path is tested against a simulated DOM; it has not yet been verified by hand in every site's real editor.
+- Other processes on the local machine can reach the `localhost` API (local malware is outside the threat model).
+- The encryption key lives on the same machine as the database, so an attacker with access to the host can decrypt the audit data.
+- The extension can be disabled or removed by the user; enforcement would require mandatory installation via enterprise browser policy.
+
+### Production'a giderken (Path to Production)
+- Store the encryption key in an OS keystore or KMS instead of next to the DB.
+- Ship audit logs to central log collection.
+- Deploy the extension via enterprise browser policy (force-install).
+- Add NER-based detection on top of regex + checksum rules.
+
+---
+
+*Developed as a PoC for Shadow AI governance and data protection research.*
