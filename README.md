@@ -1,5 +1,6 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.11.0)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.12.0)
 
+[![CI](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml/badge.svg)](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python: 3.12+](https://img.shields.io/badge/Python-3.12%2B-brightgreen.svg)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.128-009688.svg)](https://fastapi.tiangolo.com/)
@@ -28,9 +29,10 @@ The solution couples a lightweight **Google Chrome Extension (Manifest V3)** wit
    - [Action 3: İptal (Cancel)](#action-3-iptal-cancel)
 7. [Fail-Closed Security Demonstration](#-fail-closed-security-demonstration)
 8. [Incident Audit Dashboard](#-incident-audit-dashboard)
-9. [Automated Test Suite & Verification](#-automated-test-suite--verification)
-10. [Compliance Notes](#-compliance-notes-poc)
-11. [Known Limitations / Bilinen Sınırlar](#-known-limitations--bilinen-sınırlar)
+9. [Detection Quality](#-detection-quality)
+10. [Automated Test Suite & Verification](#-automated-test-suite--verification)
+11. [Compliance Notes](#-compliance-notes-poc)
+12. [Known Limitations / Bilinen Sınırlar](#-known-limitations--bilinen-sınırlar)
 
 ---
 
@@ -250,7 +252,7 @@ promptsafe/
      ```bash
      curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
      ```
-   - Expected response: `{"status":"ok","version":"0.11.0"}`
+   - Expected response: `{"status":"ok","version":"0.12.0"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -265,7 +267,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.11.0`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.12.0`.
 
 ---
 
@@ -396,6 +398,28 @@ Open **[http://localhost:8000/dashboard](http://localhost:8000/dashboard)** in y
   - Chronological view of all intercepted events with timestamps, target AI platform, detected categories, and risk scores.
 - **Forensic Modal & On-The-Fly Decryption**:
   - Clicking any incident row opens the forensic inspector modal, displaying the redacted prompt, the prompt hash and the business justification.
+
+---
+
+## 📏 Detection Quality
+
+Detection is measured on a labeled, fully synthetic dataset (`eval/dataset.jsonl`, 154 prompts:
+59 positive, 60 hard negatives such as phone, order and invoice numbers, 35 evasion attempts such as
+spaced digits, full-width digits and zero-width characters). Each prompt lists the categories it really contains;
+`eval/run_eval.py` compares that set with what the analyzer reports and computes precision / recall per category.
+
+```bash
+python eval/run_eval.py                 # print the report
+python eval/run_eval.py --out eval/RESULTS.md --min-recall 0.9 --min-precision 0.9   # CI gate
+```
+
+Baseline (v0.9.1 analyzer, `eval/BASELINE.md`):
+
+| | Precision | Recall | F1 |
+|---|---|---|---|
+| Overall (micro) | 0.788 | 0.414 | 0.543 |
+| Evasion prompts recall | | 0.111 | |
+| False-positive rate on hard negatives | 16.7% | | |
 
 ---
 

@@ -4,6 +4,15 @@ All notable changes to PromptSafe are documented here. The project follows
 [Semantic Versioning](https://semver.org/). It is a proof of concept and stays
 on 0.x: minor bumps may contain breaking changes.
 
+## [0.12.0]
+
+### Added
+- Labeled synthetic evaluation set (154 prompts) and `eval/run_eval.py`, which
+  reports precision / recall / F1 per category and can fail below a threshold.
+  Baseline for the v0.9.1 analyzer: precision 0.788, recall 0.414.
+- GitHub Actions CI: pytest on Python 3.12 and 3.13, detection eval gate,
+  extension tests on Node 20.
+
 ## [0.11.0]
 
 ### Security
@@ -14,6 +23,7 @@ on 0.x: minor bumps may contain breaking changes.
 - A corrupt or wrong-length key file now stops the service instead of silently
   generating a new key and orphaning old records. Key path is configurable via
   `PROMPTSAFE_KEY_FILE`.
+- Fixed a race where concurrent first requests could read a half-written key file.
 
 ## [0.10.0]
 
