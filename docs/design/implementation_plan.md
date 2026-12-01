@@ -1,9 +1,11 @@
-# PromptSafe — Enterprise PoC Implementation Plan (v0.9.0)
+# PromptSafe — PoC Implementation Plan (v0.9.0)
 
-Tarayıcı tabanlı "Gölge Yapay Zeka" (Shadow AI) kullanımını denetleyen ve veri sızıntısını önleyen, kurumsal düzeyde bir Proof of Concept prototipi.
+> Bu belge projenin ilk tasarım belgesidir; güncel davranış için README.md ve docs/ARCHITECTURE.md esas alınmalıdır.
+
+Tarayıcı tabanlı "Gölge Yapay Zeka" (Shadow AI) kullanımını denetleyen ve veri sızıntısını önleyen, bir Proof of Concept prototipi (üretime hazır bir ürün değildir).
 
 > [!NOTE]
-> **v0.9.0 Güncellemeleri:** AES-256 şifreleme, test verileri ve minimal dashboard eklendi. Tüm açık sorular çözüldü.
+> **v0.9.0 Güncellemeleri:** Fernet şifreleme (AES-128-CBC + HMAC-SHA256), test verileri ve minimal dashboard eklendi. Tüm açık sorular çözüldü.
 
 ---
 
@@ -22,7 +24,7 @@ graph TB
         API["main.py<br/>FastAPI Router"]
         AN["analyzer.py<br/>DLP Detection Engine"]
         DB["database.py<br/>SQLite Audit Store"]
-        ENC["encryption.py<br/>AES-256 Fernet"]
+        ENC["encryption.py<br/>Fernet (AES-128-CBC + HMAC)"]
         DASH["dashboard.html<br/>Jinja2 Template"]
         API --> AN
         API --> DB
@@ -49,11 +51,11 @@ graph TB
 
 | Prensip | Uygulama |
 |---|---|
-| **Zero Trust** | Veri tarayıcıdan çıkmadan önce durdurulur |
+| **İstemci Tarafı Kontrol** | Veri tarayıcıdan çıkmadan önce durdurulur |
 | **Broker Pattern** | Content script asla doğrudan fetch yapmaz; tüm API iletişimi background.js üzerinden geçer |
 | **Fail-Closed** | Backend'e ulaşılamazsa tüm gönderimler engellenir |
 | **Adapter Pattern** | Her hedef site için ayrı selector/config objesi tanımlanır |
-| **Encryption at Rest** | Audit log'daki hassas veriler AES-256 Fernet ile şifrelenir |
+| **Encryption at Rest** | Audit log'daki hassas veriler Fernet (AES-128-CBC + HMAC-SHA256) ile şifrelenir |
 
 ---
 
@@ -65,7 +67,7 @@ sequenceDiagram
     participant CS as content.js
     participant BG as background.js
     participant API as FastAPI
-    participant DB as SQLite + AES-256
+    participant DB as SQLite + Fernet
 
     U->>CS: Prompt yazar + Enter/Click
     CS->>CS: Event capture phase'de yakalanır<br/>stopImmediatePropagation()
@@ -98,7 +100,7 @@ sequenceDiagram
         end
         
         BG->>API: POST /api/log {incident_data}
-        API->>DB: AES-256 ile şifreleyerek kaydet
+        API->>DB: Fernet ile şifreleyerek kaydet
     end
 ```
 
@@ -118,7 +120,7 @@ promptsafe/
 │   ├── main.py                       # FastAPI app, CORS, API endpoint'leri, Dashboard
 │   ├── analyzer.py                   # DLP Detection Engine (Regex + Algoritmalar)
 │   ├── database.py                   # SQLite bağlantısı ve Audit Log yönetimi
-│   ├── encryption.py                 # AES-256 Fernet şifreleme/çözme modülü [NEW]
+│   ├── encryption.py                 # Fernet (AES-128-CBC + HMAC) şifreleme/çözme modülü [NEW]
 │   ├── templates/                    # Jinja2 HTML şablonları [NEW]
 │   │   └── dashboard.html            # Audit Log Dashboard arayüzü
 │   ├── tests/                        # Birim testleri [NEW]
@@ -227,7 +229,7 @@ textarea.dispatchEvent(new Event('input', { bubbles: true }));
 - İhlal tespit edildiğinde sayfanın üzerine bir overlay + modal enjekte edilir
 - Modal içeriği: İhlal detayları, 3 aksiyon butonu (Maskele, Gerekçe ile Gönder, İptal)
 - "Gerekçe ile Gönder" seçildiğinde textarea açılır, minimum 10 karakter zorunlu
-- Shadow DOM içinde render edilerek sitenin CSS'inden izole edilir
+- Closed Shadow Root (`attachShadow({ mode: 'closed' })`) içinde render edilerek sitenin CSS'inden ayrıştırılır (sert bir güvenlik sınırı değil, sertleştirme önlemi)
 
 ---
 
@@ -260,7 +262,7 @@ Backend'e ulaşılamıyorsa → { action: "BLOCK", reason: "SERVICE_UNAVAILABLE"
 
 #### [NEW] `extension/styles.css`
 
-Güvenlik uyarısı popup'ının kurumsal ve şık tasarımı.
+Güvenlik uyarısı popup'ının şık tasarımı.
 
 - Yarı saydam siyah overlay (`rgba(0,0,0,0.6)`)
 - Beyaz, yuvarlak köşeli modal kartı (max-width: 520px)
@@ -395,7 +397,7 @@ DLP Detection Engine — Projenin beyni.
 
 #### [NEW] `backend/encryption.py`
 
-AES-256 Fernet şifreleme modülü — Audit log'daki hassas verilerin at-rest korunması.
+Fernet (AES-128-CBC + HMAC-SHA256) şifreleme modülü — Audit log'daki hassas verilerin at-rest korunması.
 
 **Çalışma Mantığı:**
 - Uygulama ilk çalıştırıldığında `backend/.encryption_key` dosyası kontrol edilir
@@ -409,7 +411,7 @@ def get_or_create_key() -> bytes:
     """Fernet anahtarını dosyadan oku veya yeni üret."""
 
 def encrypt_text(plaintext: str) -> str:
-    """Düz metni AES-256 ile şifrele, base64 string döndür."""
+    """Düz metni Fernet ile şifrele, base64 string döndür."""
 
 def decrypt_text(encrypted: str) -> str:
     """Şifreli metni çöz, düz metin döndür."""
@@ -441,11 +443,11 @@ SQLite Audit Log yönetimi.
 | `id` | `INTEGER PRIMARY KEY AUTOINCREMENT` | — | Otomatik artan ID |
 | `timestamp` | `TEXT` | ❌ | ISO 8601 formatında olay zamanı |
 | `site` | `TEXT` | ❌ | Hedef site (chatgpt.com, claude.ai, vb.) |
-| `original_prompt` | `TEXT` | ✅ AES-256 | Kullanıcının girdiği orijinal metin (şifreli) |
+| `original_prompt` | `TEXT` | ✅ Fernet | Kullanıcının girdiği orijinal metin (şifreli) |
 | `violations` | `TEXT` | ❌ | JSON array — tespit edilen ihlaller |
 | `risk_score` | `REAL` | ❌ | 0.0 - 1.0 arası risk puanı |
 | `action` | `TEXT` | ❌ | `BLOCKED` / `REDACTED` / `JUSTIFIED` / `CANCELLED` |
-| `justification` | `TEXT` | ✅ AES-256 | Kullanıcının girdiği gerekçe (şifreli, nullable) |
+| `justification` | `TEXT` | ✅ Fernet | Kullanıcının girdiği gerekçe (şifreli, nullable) |
 | `redacted_prompt` | `TEXT` | ❌ | Maskelenmiş metin (nullable) |
 
 **Fonksiyonlar:**
@@ -516,7 +518,7 @@ pytest==8.3.0
 ```
 
 > [!NOTE]
-> 3 yeni bağımlılık eklendi: `cryptography` (AES-256 Fernet), `jinja2` (Dashboard template), `pytest` (birim testleri).
+> 3 yeni bağımlılık eklendi: `cryptography` (Fernet: AES-128-CBC + HMAC-SHA256), `jinja2` (Dashboard template), `pytest` (birim testleri).
 
 ---
 
@@ -551,7 +553,7 @@ Demo ve birim testlerinde kullanılacak algoritmik olarak geçerli ama gerçek k
 | `sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` | OpenAI | Pozitif test |
 | `AKIAIOSFODNN7EXAMPLE` | AWS Access Key | Pozitif test |
 | `ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij` | GitHub Token | Pozitif test |
-| `AIzaSyA1234567890abcdefghijklmnopqrstuvwx` | Google API Key | Pozitif test |
+| `AIzaSyA-EXAMPLE000000000000000000000000` | Google API Key | Pozitif test |
 
 ### Demo Senaryosu (Kopyala-Yapıştır)
 
@@ -635,6 +637,6 @@ http://localhost:8000/dashboard
 
 | # | Karar | Sonuç |
 |---|---|---|
-| 1 | Hassas veri şifreleme | ✅ AES-256 Fernet — `encryption.py` modülü |
+| 1 | Hassas veri şifreleme | ✅ Fernet (AES-128-CBC + HMAC-SHA256) — `encryption.py` modülü |
 | 2 | Test verileri | ✅ Algoritmik geçerli sahte veriler üretildi (Bölüm 5) |
 | 3 | Dashboard | ✅ Minimal tek sayfa HTML — `GET /dashboard` endpoint'i |
