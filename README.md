@@ -1,4 +1,4 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.13.0)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.13.1)
 
 [![CI](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml/badge.svg)](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -259,7 +259,7 @@ promptsafe/
      ```bash
      curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
      ```
-   - Expected response: `{"status":"ok","version":"0.13.0"}`
+   - Expected response: `{"status":"ok","version":"0.13.1"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -274,7 +274,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.13.0`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.13.1`.
 
 ---
 

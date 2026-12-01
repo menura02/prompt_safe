@@ -4,6 +4,16 @@ All notable changes to PromptSafe are documented here. The project follows
 [Semantic Versioning](https://semver.org/). It is a proof of concept and stays
 on 0.x: minor bumps may contain breaking changes.
 
+## [0.13.1]
+
+### Fixed
+- CI failed on Python 3.12 because two performance tests used budgets tuned on a
+  fast local machine. Budgets now follow the bound that matters: the
+  extension's 5 s request timeout, after which it fails closed.
+- CI actions moved to Node 24 based releases; extension tests run on Node 22.
+- Synthetic keys in `eval/*.jsonl` are written with a JSON `\uXXXX` escape in their
+  prefix so secret scanners do not flag them; `json.loads` returns the same text.
+
 ## [0.13.0]
 
 ### Added
