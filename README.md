@@ -412,7 +412,7 @@ node backend/tests/test_extension.js
 node backend/tests/test_extension_adversarial.js
 
 # 3. Run Empirical Challenger Verification Suite
-node backend/tests/test_m2_challenger_empirical.js
+node backend/tests/test_extension_failclosed.js
 ```
 
 ---

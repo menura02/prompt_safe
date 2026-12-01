@@ -1,5 +1,5 @@
 /**
- * PromptSafe - Milestone 2 Empirical Challenger Stress Harness
+ * PromptSafe - Extension fail-closed and payload stress tests
  * 
  * Performs exhaustive adversarial verification of:
  * 1. Fail-Closed behavior under backend 500, network ECONNREFUSED, timeout/abort, corrupted JSON, missing worker.
@@ -17,7 +17,7 @@ let passedTests = 0;
 let failedTests = 0;
 const failureDetails = [];
 
-function runChallengerTest(name, fn) {
+function runStressTest(name, fn) {
   try {
     fn();
     console.log(`  [PASS] ${name}`);
@@ -29,7 +29,7 @@ function runChallengerTest(name, fn) {
   }
 }
 
-async function runAsyncChallengerTest(name, fn) {
+async function runAsyncStressTest(name, fn) {
   try {
     await fn();
     console.log(`  [PASS] ${name}`);
@@ -41,10 +41,10 @@ async function runAsyncChallengerTest(name, fn) {
   }
 }
 
-const runTest = runChallengerTest;
+const runTest = runStressTest;
 
 console.log('================================================================');
-console.log('   PromptSafe - M2 Empirical Challenger Test Suite');
+console.log('   PromptSafe - Extension Fail-Closed Stress Tests');
 console.log('================================================================\n');
 
 // Load Source Files
@@ -93,7 +93,7 @@ function createIsolatedBackgroundContext(fetchImpl) {
 }
 
 // Test 1.1: Backend throws 500 Internal Server Error
-runAsyncChallengerTest('SW Fail-Closed: Backend throws HTTP 500 Internal Server Error', async () => {
+runAsyncStressTest('SW Fail-Closed: Backend throws HTTP 500 Internal Server Error', async () => {
   const mockFetch = async () => ({
     ok: false,
     status: 500,
@@ -117,7 +117,7 @@ runAsyncChallengerTest('SW Fail-Closed: Backend throws HTTP 500 Internal Server 
 });
 
 // Test 1.2: Backend throws 502 / 503 / 504 Gateway / Service Unavailable
-runAsyncChallengerTest('SW Fail-Closed: Backend returns 502/503/504 Service Errors', async () => {
+runAsyncStressTest('SW Fail-Closed: Backend returns 502/503/504 Service Errors', async () => {
   for (const status of [502, 503, 504]) {
     const mockFetch = async () => ({
       ok: false,
@@ -139,7 +139,7 @@ runAsyncChallengerTest('SW Fail-Closed: Backend returns 502/503/504 Service Erro
 });
 
 // Test 1.3: Network Disconnection / Connection Refused (TypeError / NetworkError)
-runAsyncChallengerTest('SW Fail-Closed: Network Disconnected / ECONNREFUSED', async () => {
+runAsyncStressTest('SW Fail-Closed: Network Disconnected / ECONNREFUSED', async () => {
   const mockFetch = async () => {
     throw new TypeError('Failed to fetch: net::ERR_CONNECTION_REFUSED');
   };
@@ -158,7 +158,7 @@ runAsyncChallengerTest('SW Fail-Closed: Network Disconnected / ECONNREFUSED', as
 });
 
 // Test 1.4: Malformed / Corrupted Non-JSON Response from Backend
-runAsyncChallengerTest('SW Fail-Closed: Backend returns non-JSON / HTML error page with 200 OK', async () => {
+runAsyncStressTest('SW Fail-Closed: Backend returns non-JSON / HTML error page with 200 OK', async () => {
   const mockFetch = async () => ({
     ok: true,
     status: 200,
@@ -180,7 +180,7 @@ runAsyncChallengerTest('SW Fail-Closed: Backend returns non-JSON / HTML error pa
 });
 
 // Test 1.5: Content Script Fail-Closed when Service Worker crashes or returns undefined
-runAsyncChallengerTest('Content Script Fail-Closed: Response is undefined / null / port disconnected', async () => {
+runAsyncStressTest('Content Script Fail-Closed: Response is undefined / null / port disconnected', async () => {
   // Mock DOM and Content Script execution
   let modalRendered = false;
   let modalData = null;
@@ -253,7 +253,7 @@ runAsyncChallengerTest('Content Script Fail-Closed: Response is undefined / null
 });
 
 // Test 1.6: Content Script Offline Modal UI eliminates bypass options
-runChallengerTest('Content Script Offline Modal UI: No Redact/Justify bypass buttons in offline mode', () => {
+runStressTest('Content Script Offline Modal UI: No Redact/Justify bypass buttons in offline mode', () => {
   // Evaluate the HTML generator logic from content.js
   const isOffline = true;
   const footerButtonsHtml = isOffline
@@ -270,7 +270,7 @@ runChallengerTest('Content Script Offline Modal UI: No Redact/Justify bypass but
 // =============================================================================
 console.log('\n--- 2. Payload Schema Alignment Across Layers ---');
 
-runAsyncChallengerTest('Schema: CHECK_PROMPT request & response schemas match across layers', async () => {
+runAsyncStressTest('Schema: CHECK_PROMPT request & response schemas match across layers', async () => {
   const backendResponsePayload = {
     blocked: true,
     risk_score: 0.95,
@@ -324,7 +324,7 @@ runAsyncChallengerTest('Schema: CHECK_PROMPT request & response schemas match ac
   assert.strictEqual(response.data.redacted_prompt, 'Kullanıcı [GİZLİ_TCKN] nolu müşteri.');
 });
 
-runAsyncChallengerTest('Schema: LOG_INCIDENT payload mapping across all 4 action types', async () => {
+runAsyncStressTest('Schema: LOG_INCIDENT payload mapping across all 4 action types', async () => {
   const actions = ['BLOCKED', 'REDACTED', 'JUSTIFIED', 'CANCELLED'];
 
   for (const action of actions) {
@@ -461,7 +461,7 @@ runTest('Manifest V3: Host Permissions cover all target GenAI domains and local 
 
 // Summary output
 console.log('\n================================================================');
-console.log(`Empirical Challenger Results: ${passedTests} Passed, ${failedTests} Failed`);
+console.log(`Fail-Closed Stress Results: ${passedTests} Passed, ${failedTests} Failed`);
 console.log('================================================================');
 
 if (failedTests > 0) {
@@ -469,6 +469,6 @@ if (failedTests > 0) {
   console.error(JSON.stringify(failureDetails, null, 2));
   process.exit(1);
 } else {
-  console.log('ALL EMPIRICAL CHALLENGE TESTS COMPLETED SUCCESSFULLY.');
+  console.log('ALL FAIL-CLOSED STRESS TESTS PASSED.');
   process.exit(0);
 }

@@ -79,7 +79,7 @@ promptsafe/
 │   │   ├── test_adversarial.py
 │   │   ├── test_extension.js
 │   │   ├── test_extension_adversarial.js
-│   │   └── test_m2_challenger_empirical.js
+│   │   └── test_extension_failclosed.js
 │   └── requirements.txt
 ├── extension/
 │   ├── manifest.json
