@@ -410,3 +410,9 @@ def test_checksum_valid_join_across_list_lines_is_not_a_tckn():
     # "10000" + "000146" is a valid TCKN, but here it only joins two rows of a longer list
     assert "TCKN" not in types("48213\n10000\n000146\n77520\n31904")
     assert types("48213 \n10000\n000146") == []
+
+
+def test_numeric_tsv_with_checksum_valid_tab_join_has_no_tckn():
+    # The TCKN checksum passes ~1 in 100 random numbers, so a wide gap (tab, double space) would
+    # block pasted spreadsheets. "1000<TAB>0000146" is a valid TCKN, but here it is just two cells.
+    assert "TCKN" not in types("52\t1000\t0000146\t8\n31\t7\t44\t90\n6\t255\t1\t4021")
