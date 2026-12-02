@@ -280,6 +280,8 @@ class TestEventLoopAndLimits:
                           headers={"Content-Length": "5000000", "Content-Type": "application/json"})
         assert res.status_code == 413
         assert res.json() == {"detail": "Request too large"}
+        assert res.headers["cache-control"] == "no-store"
+        assert res.headers["x-content-type-options"] == "nosniff"
 
     def test_turkish_100k_prompt_is_200(self, client):
         assert client.post("/api/analyze", json={"prompt": "ğüşiöçĞÜŞİÖÇ" * 8333}).status_code == 200
