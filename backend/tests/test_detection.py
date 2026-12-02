@@ -394,3 +394,19 @@ def test_tckn_iban_worst_cases_stay_fast(text):
     t = time.perf_counter()
     analyze_prompt(text)
     assert time.perf_counter() - t < 4
+
+
+# A TCKN broken across a line break must stand alone: joining neighbouring rows of a numeric list
+# produced checksum-valid numbers in 40-48% of random 20-row phone lists.
+def test_phone_list_has_no_tckn():
+    import random
+    rnd = random.Random(7)
+    rows = ["0%d%d%d %d%d%d %d%d %d%d" % tuple([rnd.randint(1, 9)] * 3 + [rnd.randint(0, 9) for _ in range(7)])
+            for _ in range(20)]
+    assert "TCKN" not in types("\n".join(rows))
+
+
+def test_checksum_valid_join_across_list_lines_is_not_a_tckn():
+    # "10000" + "000146" is a valid TCKN, but here it only joins two rows of a longer list
+    assert "TCKN" not in types("48213\n10000\n000146\n77520\n31904")
+    assert types("48213 \n10000\n000146") == []
