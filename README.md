@@ -49,7 +49,7 @@ graph TB
         BG -- "response callback" --> CS
     end
 
-    subgraph "Local Analysis Service — localhost:8000"
+    subgraph "Local Analysis Service — 127.0.0.1:8000"
         API["main.py<br/>FastAPI Router"]
         AN["analyzer.py<br/>DLP Detection Engine"]
         DB["database.py<br/>SQLite Audit Store"]
@@ -441,12 +441,13 @@ compares that set with what the analyzer reports and computes precision / recall
 Honest reading of the v0.14.0 numbers:
 - Holdout v2: the two v0.13.1 misses (a TCKN and an IBAN) are now found, and one card false positive is gone. The two remaining
   false positives are placeholder-looking API keys that the analyzer flags.
-- Holdout v1: recall went up (both earlier misses are found), but precision went **down** by one row: a new card false positive,
-  most likely because partly overlapping matches are now merged and reported instead of dropped (a fix that stops secrets from leaking
-  past a mask). The other two false positives are placeholder keys such as `AKIAXXXXXXXXXXXXXXXX`. Nothing was tuned to remove it.
-- Synthetic false-positive measurements (random numeric documents, not a holdout): about 9% of 20-row tables of single-space
-  separated numbers and about 4% of `dd.mm.yyyy amount` rows get a TCKN finding, because the TCKN checksum passes about 1 in 100
-  random numbers. Tab-separated (spreadsheet) tables do not. Tracked for the next cycle.
+- Holdout v1: recall went up (both earlier misses are found), but precision went **down** by one row: a new card false positive.
+  The cause was not investigated, so the holdout rows stay unread. The other two false positives are placeholder keys such as
+  `AKIAXXXXXXXXXXXXXXXX`. Nothing was tuned to remove it.
+- Synthetic false-positive measurements (random numeric documents, not a holdout): about 9% of 20-row documents of
+  single-space-separated numbers, and about 4% of 20-row documents of `dd.mm.yyyy`, `dd-mm-yyyy` or `dd/mm/yyyy` + amount rows,
+  get a TCKN finding (the `/` form is new in v0.14.0; the others match v0.13.1), because the TCKN checksum passes about 1 in 100
+  random numbers. Tab-separated (spreadsheet) tables do not. Tracked in #29.
 
 ```bash
 python eval/run_eval.py                                      # internal set

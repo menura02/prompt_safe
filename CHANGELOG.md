@@ -16,9 +16,10 @@ on 0.x: minor bumps may contain breaking changes.
 
 ### Changed
 - TCKN mask is now `*********NN` (2 of 11 digits) instead of `100***0146`; old database rows are not migrated (#8).
-- TCKN and IBAN accept the same separators as card numbers and one line break between digit groups. IBAN accepts `TR 33 …`.
-  TCKN uses a narrower one-character separator set (no tab, no double space) to keep spreadsheet pastes from being blocked;
-  tab or double-space split TCKNs are a known, accepted miss (#8).
+- IBAN accepts the card separator set (space, `.`, `-`, `_`, `/`, tab, dash variants, up to 3 characters) and one line
+  break, and `TR 33 …`. TCKN accepts one separator character (space, `.`, `-`, `_`, `/`, dash variants; no tab, no double
+  space), and a TCKN split across one line break only if it stands alone as a whole digit run. Tab- or double-space-split
+  TCKNs are a known, accepted miss (#8).
 - The extension calls `http://127.0.0.1:8000` instead of `localhost`, which may resolve to IPv6 (#5).
 - Content-script listeners are registered on `window` in the capture phase and the script runs at `document_start` (#4).
 - Overlapping matches are merged into one masked span instead of dropping the later match; all findings are reported (#2).
@@ -31,14 +32,18 @@ on 0.x: minor bumps may contain breaking changes.
 
 ### Security
 - Redaction leaks: a secret glued after another match, and PEM keys without an END line (literal `\n`, indentation,
-  blank lines, space-separated chunks), are now fully masked (#2).
+  blank lines, space-separated chunks), are now fully masked (#2). Remaining forms (JSON-escaped `\/`, literal `\t`,
+  a lone literal `\r`) still leak: #22.
 - Fail closed when the chat editor is not recognized: Enter in an unknown editor and clicks on a send button with no
-  recognized editor are blocked with a notice instead of sending unchecked (#4, #17).
+  recognized editor are blocked with a notice instead of sending unchecked (#4, #17). A send button that matches none of
+  the known selectors (an edit-submit button such as Claude's Save; Gemini's real button is unverified) still passes on
+  click: #27.
 - Claude's Turkish send button (`Mesajı gönder`) is matched exactly and intercepted (#4, #17).
-- Request bodies over 1,000,000 bytes get 413 before parsing; all `/api/*` responses, including early 400/403/413,
+- Requests with a `Content-Length` over 1,000,000 bytes get 413 before parsing (chunked bodies are not capped;
+  acceptable on loopback); all `/api/*` responses, including early 400/403/413,
   carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` (#3).
 - `/api/log` re-masks `justification`, `redacted_prompt` and `value_masked` on the server, so raw values typed by a
-  client are not stored (#9).
+  client are not stored (#9). `site`, `violations[].type` and `confidence` are not validated yet: #28.
 
 ## [0.13.1]
 
