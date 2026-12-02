@@ -57,10 +57,9 @@ _GAP_ML = rf"{_SEP}(?:\r?\n{_SEP})?"
 
 
 def _digits_re(n: int) -> str:
-    """Pattern part for n more digits, each preceded by a gap (the first digit is written separately).
+    r"""Pattern part for n more digits, each preceded by a gap (the first digit is written separately).
 
-    Example: _digits_re(2) matches " 4
- 6" after a first digit."""
+    Example: _digits_re(2) matches " 4\n 6" after a first digit (a space, a line break, a space)."""
     return rf"(?:{_GAP_ML}[0-9]){{{n}}}"
 
 
@@ -82,8 +81,7 @@ def find_tckn(text: str) -> List[Match]:
     runs = None
     for m in _TCKN_RE.finditer(text):
         raw = m.group(1)
-        if "
-" in raw:  # a TCKN broken across lines must be a whole digit run, else list rows would fuse
+        if "\n" in raw:  # a TCKN broken across lines must be a whole digit run, else list rows would fuse
             runs = runs if runs is not None else {r.span() for r in _CARD_RUN_ML_RE.finditer(text)}
             if m.span(1) not in runs:
                 continue
