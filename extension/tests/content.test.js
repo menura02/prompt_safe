@@ -482,5 +482,53 @@ function justify(page, reason = JUSTIFICATION) {
     assert.strictEqual(p.pageClicks.length, 1);
   });
 
+  section('Fail closed: unrecognized editor, Turkish send button, early load');
+
+  await test('Enter in an unknown contenteditable is not forwarded and the fail-closed modal is shown', async () => {
+    const p = openSite('claude', handlers(ALLOW));
+    const unknown = p.el('div', { attrs: { contenteditable: 'true' }, text: 'Gizli 12345678901' });
+    const ev = p.key(unknown);
+    assert.strictEqual(ev.defaultPrevented, true);
+    assert.strictEqual(ev.immediatePropagationStopped, true);
+    assert.ok(p.modal(), 'modal must be shown');
+    assert.ok(p.modal().innerHTML.includes('Editör tanınamadı'), 'modal must give the editor-not-recognized reason');
+    assert.strictEqual(p.modal().getElementById('pgrd-btn-justify'), null, 'no send-anyway button');
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 0);
+  });
+
+  await test('Unknown editor: Shift+Enter and IME composition are not blocked; textarea is blocked like contenteditable', async () => {
+    const p = openSite('chatgpt', handlers(ALLOW));
+    const stray = p.el('textarea', { text: 'x' });
+    assert.strictEqual(p.key(stray, { shiftKey: true }).defaultPrevented, false);
+    assert.strictEqual(p.key(stray, { isComposing: true }).defaultPrevented, false);
+    assert.strictEqual(p.modal(), null);
+    assert.strictEqual(p.key(stray).defaultPrevented, true);
+    assert.ok(p.modal());
+  });
+
+  await test('Enter in a plain input[type=text] is not blocked', async () => {
+    const p = openSite('claude', handlers(ALLOW));
+    const input = p.el('input', { attrs: { type: 'text' } });
+    const ev = p.key(input);
+    assert.strictEqual(ev.defaultPrevented, false);
+    assert.strictEqual(ev.immediatePropagationStopped, false);
+    assert.strictEqual(p.modal(), null);
+  });
+
+  await test('Claude: a click on a button labelled "Mesajı gönder" is intercepted', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    p.send.setAttribute('aria-label', 'Mesajı gönder');
+    const ev = p.click(p.send);
+    assert.strictEqual(ev.defaultPrevented, true);
+    assert.strictEqual(p.pageClicks.length, 0);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 1);
+    assert.ok(p.modal());
+  });
+
+  await test('Loading the script with document.body === null does not throw', () => {
+    assert.doesNotThrow(() => loadContent('claude.ai', handlers(ALLOW), { body: false }));
+  });
+
   done();
 })();
