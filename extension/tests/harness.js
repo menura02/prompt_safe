@@ -86,7 +86,7 @@ function find(root, predicate) {
 }
 
 function createPage(hostname) {
-  const listeners = { capture: {}, bubble: {} };
+  const listeners = { windowCapture: {}, capture: {}, bubble: {} };
 
   class MockShadowRoot {
     constructor() { this.byId = {}; this._html = ''; }
@@ -128,6 +128,10 @@ function createPage(hostname) {
       this.local = { bubble: {} };
     }
     get parentElement() { return this.parentNode; }
+    // Like the browser: true for an element with contenteditable, and for its descendants.
+    get isContentEditable() {
+      return this.getAttribute('contenteditable') === 'true' || !!(this.parentNode && this.parentNode.isContentEditable);
+    }
     // Like a browser: writing <p> paragraphs updates innerText, with a blank line between them.
     set innerHTML(html) {
       this._html = html;
@@ -160,7 +164,7 @@ function createPage(hostname) {
     querySelector(selector) { return find(this, (el) => matches(el, selector)); }
     dispatchEvent(event) {
       event.target = event.target || this;
-      for (const phase of [listeners.capture, this.local.bubble, listeners.bubble]) {
+      for (const phase of [listeners.windowCapture, listeners.capture, this.local.bubble, listeners.bubble]) {
         for (const fn of phase[event.type] || []) {
           fn(event);
           if (event.immediatePropagationStopped) return !event.defaultPrevented;
@@ -193,7 +197,12 @@ function createPage(hostname) {
   const window = {
     location: { hostname },
     HTMLTextAreaElement: { prototype: textareaProto },
-    HTMLInputElement: { prototype: textareaProto }
+    HTMLInputElement: { prototype: textareaProto },
+    // Capture listeners on window run before the ones on document, like in the browser.
+    addEventListener: (type, fn, capture) => {
+      const phase = capture ? listeners.windowCapture : listeners.bubble;
+      (phase[type] = phase[type] || []).push(fn);
+    }
   };
 
   const el = (tag, { id = '', cls = '', attrs = {}, text = '', parent = body } = {}) => {
@@ -229,8 +238,9 @@ function createPage(hostname) {
  * Runs content.js on `hostname`. `handlers` maps message type to a function(message) that
  * returns the (possibly async) response; unhandled types get no response (undefined).
  */
-function loadContent(hostname, handlers = {}) {
+function loadContent(hostname, handlers = {}, { body = true } = {}) {
   const page = createPage(hostname);
+  if (!body) page.document.body = null; // document_start: <body> does not exist yet
   const sent = [];
   const sandbox = {
     window: page.window,
