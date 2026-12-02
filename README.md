@@ -339,7 +339,7 @@ The modal lists each finding with its masked value and offers three actions. The
 ┌─────────────────────────────────────────────────────────────┐
 │ 🛡️ Güvenlik Uyarısı (DLP)                  [Kritik Risk: %95]│
 ├─────────────────────────────────────────────────────────────┤
-│  • T.C. Kimlik No          *********46                       │
+│  • T.C. Kimlik No          *********46                      │
 │  • Kredi Kartı             (masked card value)              │
 │  • API Anahtarı / Token    (masked key value)               │
 │                                                             │

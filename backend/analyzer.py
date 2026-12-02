@@ -51,13 +51,16 @@ def normalize(text: str) -> Tuple[str, List[int]]:
 
 # --------------------------------------------------------------------------- shared digit-group separators
 # Cards, TCKN and IBAN all join digits with the same gap: a short _SEP run, optionally one line break
-# (with its own _SEP run) in the middle. Every gap is bounded (<= 7 chars) and never contains a digit.
+# (with its own _SEP run) in the middle. Every gap is bounded (<= 8 chars) and never contains a digit.
 _SEP = r"[ .\-_/\t\u2010-\u2015]{0,3}"  # space . - _ / tab, hyphen/dash variants (no comma: number lists)
 _GAP_ML = rf"{_SEP}(?:\r?\n{_SEP})?"
 
 
 def _digits_re(n: int) -> str:
-    """Pattern part for n more digits, each preceded by a gap (the first digit is written separately)."""
+    """Pattern part for n more digits, each preceded by a gap (the first digit is written separately).
+
+    Example: _digits_re(2) matches " 4
+ 6" after a first digit."""
     return rf"(?:{_GAP_ML}[0-9]){{{n}}}"
 
 
@@ -76,8 +79,14 @@ def tckn_checksum_ok(d: str) -> bool:
 
 def find_tckn(text: str) -> List[Match]:
     found = []
+    runs = None
     for m in _TCKN_RE.finditer(text):
         raw = m.group(1)
+        if "
+" in raw:  # a TCKN broken across lines must be a whole digit run, else list rows would fuse
+            runs = runs if runs is not None else {r.span() for r in _CARD_RUN_ML_RE.finditer(text)}
+            if m.span(1) not in runs:
+                continue
         digits = re.sub(r"\D", "", raw)
         if tckn_checksum_ok(digits):
             found.append(Match(m.start(1), m.end(1), "TCKN", "[GİZLİ_TCKN]", f"{'*' * 9}{digits[9:]}"))
