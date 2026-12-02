@@ -27,8 +27,8 @@ Local Analysis Service (FastAPI @ localhost:8000)
 | 4 | Prompt Redaction | Masking findings with `[GİZLİ_TCKN]`, `[GİZLİ_KART]`, `[GİZLİ_ANAHTAR]`, `[GİZLİ_IBAN]` on the original text | M1 | implementation_plan.md §4.2 |
 | 5 | Fernet Encryption (AES-128-CBC + HMAC-SHA256) | At-rest field-level encryption for `redacted_prompt` and `justification` in SQLite; the raw prompt is never stored | M1 | implementation_plan.md §4.2 |
 | 6 | SQLite Audit Store | Incident logging schema and retrieval functions with on-the-fly decryption (no tamper-proofing) | M1 | implementation_plan.md §4.2 |
-| 7 | FastAPI Endpoints | `/api/health`, `/api/policies`, `/api/analyze`, `/api/log`, `/dashboard` | M1 | implementation_plan.md §4.2 |
-| 8 | Jinja2 Incident Dashboard | Minimal responsive single-page web UI showing incident stats and decrypted table | M1 | implementation_plan.md §4.2 |
+| 7 | FastAPI Endpoints | `/api/health`, `/api/policies`, `/api/analyze`, `/api/log`, `/api/stats`, `/api/incidents`, `/dashboard` | M1 | implementation_plan.md §4.2 |
+| 8 | Jinja2 Incident Dashboard | Server-rendered single page (no auto-refresh; the Refresh button reloads it) with incident counters ("today" in UTC) and a decrypted table of the latest 100 incidents | M1 | implementation_plan.md §4.2 |
 | 9 | Test Suites & Eval | pytest suites, Node extension tests, labeled eval set + independent holdout set with precision/recall (`eval/`) | M1 | implementation_plan.md §4.2 |
 | 10 | Manifest V3 Extension Config | Permissions, host_permissions, content_scripts, background service worker | M2 | implementation_plan.md §4.1 |
 | 11 | Site Adapter Pattern | DOM selectors and text get/set handlers for ChatGPT, Claude, Gemini | M2 | implementation_plan.md §4.1 |
@@ -48,6 +48,8 @@ Local Analysis Service (FastAPI @ localhost:8000)
 ## Interface Contracts
 ### Extension `background.js` ↔ FastAPI Backend (`http://localhost:8000`)
 Every `/api/*` request must carry `X-PromptSafe-Client: extension` and a loopback `Host`.
+`/dashboard` needs only the `Host` check (no client header, no authentication) and serves decrypted history; this is by design, so it can be opened in a normal browser tab.
+The extension itself calls only `/api/analyze` and `/api/log`.
 - `POST /api/analyze`
   - Request: `{"prompt": string, "site": string, "timestamp": string (optional)}`
   - Response: `{"blocked": boolean, "risk_score": float, "violations": [{"type": string, "value_masked": string, "confidence": string, "context_keywords": string[]}], "redacted_prompt": string | null}`
@@ -58,6 +60,14 @@ Every `/api/*` request must carry `X-PromptSafe-Client: extension` and a loopbac
   - Response: `{"status": "ok", "version": "<semver>"}`
 - `GET /api/policies`
   - Response: `{"rules": list, "fail_closed": true}`
+- `GET /api/stats`
+  - Response: `{"total_incidents": int, "today_incidents": int, "actions": {...}, "violation_types": {...}}`. "Today" is the UTC date.
+- `GET /api/incidents?limit=100&offset=0`
+  - Response: decrypted incident list, newest first (`limit` 1-500). The `/dashboard` page renders only the latest 100.
+- `GET /dashboard`
+  - Response: HTML rendered on the server at request time (stats + latest 100 incidents); it does not refresh itself.
+
+`/api/log` is self-reported: the server stores what the client sends and records its own UTC timestamp (the client's `timestamp` is only validated). It does not verify that `redacted_prompt` is redacted or that the action reflects a real analysis. The current extension sends `REDACTED`, `JUSTIFIED` and `CANCELLED`; `BLOCKED` is accepted by the schema but not sent.
 
 ### Extension `content.js` ↔ Extension `background.js` (Message Passing)
 - `CHECK_PROMPT`: `{type: "CHECK_PROMPT", prompt: string, site: string}` -> `{action: "ALLOW" | "BLOCK", violations?: list, redacted_prompt?: string, error?: string}`
@@ -95,6 +105,7 @@ promptsafe/
 ├── .github/workflows/ci.yml
 ├── docs/
 │   ├── ARCHITECTURE.md
+│   ├── MANUAL_TEST.md
 │   └── design/
 │       └── implementation_plan.md
 ├── CHANGELOG.md

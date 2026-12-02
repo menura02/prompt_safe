@@ -77,6 +77,21 @@ const hangingFetch = (opts) => new Promise((_, reject) => {
     assert.strictEqual((await pending).success, false);
   });
 
+  section('Rejected by the backend (not offline)');
+
+  for (const status of [413, 422]) {
+    await test(`HTTP ${status} is reported as REJECTED, not as a backend outage, and still blocks`, async () => {
+      const bg = loadBackground(async () => ({ ok: false, status, statusText: 'rejected' }));
+      const res = await bg.send(check);
+      assert.strictEqual(res.success, false);
+      assert.strictEqual(res.data.action, 'BLOCK');
+      assert.strictEqual(res.data.blocked, true);
+      assert.strictEqual(res.data.reason, 'REJECTED');
+      assert.ok(!res.data.violations.some((v) => v.type === 'SERVICE_UNAVAILABLE'));
+      assert.ok(!res.data.violations.some((v) => v.value_masked === 'Backend Offline'));
+    });
+  }
+
   section('Requests to the backend');
 
   await test('CHECK_PROMPT request: URL, method, client header, JSON schema', async () => {
@@ -86,7 +101,7 @@ const hangingFetch = (opts) => new Promise((_, reject) => {
       return { ok: true, status: 200, json: async () => BACKEND_BLOCK };
     });
     const res = await bg.send({ ...check, prompt: 'Kullanıcı 12345678901', timestamp: new Date().toISOString() }, { id: 'ext-id', tab: { url: 'https://chatgpt.com/' } });
-    assert.strictEqual(seen.url, 'http://localhost:8000/api/analyze');
+    assert.strictEqual(seen.url, 'http://127.0.0.1:8000/api/analyze');
     assert.strictEqual(seen.opts.method, 'POST');
     assert.strictEqual(seen.opts.headers['Content-Type'], 'application/json');
     assert.strictEqual(seen.opts.headers['X-PromptSafe-Client'], 'extension');
@@ -139,7 +154,7 @@ const hangingFetch = (opts) => new Promise((_, reject) => {
       });
       assert.strictEqual(res.success, true);
       assert.strictEqual(res.data.incident_id, 42);
-      assert.strictEqual(seen.url, 'http://localhost:8000/api/log');
+      assert.strictEqual(seen.url, 'http://127.0.0.1:8000/api/log');
       assert.strictEqual(seen.opts.headers['X-PromptSafe-Client'], 'extension');
       assert.deepStrictEqual(
         Object.keys(seen.body).sort(),

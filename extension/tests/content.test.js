@@ -145,7 +145,7 @@ function justify(page, reason = JUSTIFICATION) {
     assert.ok(editor);
   });
 
-  await test('A generic contenteditable is not mistaken for the prompt editor', async () => {
+  await test('A generic contenteditable is not mistaken for the prompt editor: it is held back by the fail-closed modal, not analyzed', async () => {
     for (const [site, build] of [
       ['claude', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })],
       ['gemini', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })],
@@ -153,8 +153,39 @@ function justify(page, reason = JUSTIFICATION) {
     ]) {
       const p = openSite(site, handlers(BLOCK));
       const other = build(p);
-      assert.strictEqual(p.key(other).defaultPrevented, false, `${site}: stray editable must not be intercepted`);
+      assert.strictEqual(p.key(other).defaultPrevented, true, `${site}: stray editable must be held back`);
+      assert.ok(p.modal().innerHTML.includes('Editör tanınamadı'), `${site}: fail-closed modal expected`);
+      assert.strictEqual(p.ofType('CHECK_PROMPT').length, 0, `${site}: stray text must not be sent to analysis`);
     }
+  });
+
+  await test('A prompt over 100,000 characters never reaches the backend and gets a "too long" modal, not the offline one', async () => {
+    for (const [len, tooLong] of [[100000, false], [100001, true]]) {
+      const p = openSite('chatgpt', handlers(BLOCK), 'a'.repeat(len));
+      p.key(p.editor);
+      await settle();
+      assert.strictEqual(p.ofType('CHECK_PROMPT').length, tooLong ? 0 : 1, `length ${len}`);
+      if (tooLong) {
+        const html = p.modal().innerHTML;
+        assert.ok(html.includes('Prompt çok uzun'), 'too-long reason expected');
+        assert.ok(!html.includes('Bağlantı Hatası'), 'must not claim the backend is offline');
+        assert.strictEqual(p.modal().getElementById('pgrd-btn-justify'), null);
+        assert.strictEqual(p.modal().getElementById('pgrd-btn-mask'), null);
+      }
+    }
+  });
+
+  await test('A REJECTED reply shows its own modal text, not "backend offline", and nothing is sent', async () => {
+    const rejected = { success: false, data: { blocked: true, reason: 'REJECTED', risk_score: 1.0, violations: [] } };
+    const p = openSite('claude', { CHECK_PROMPT: () => rejected });
+    p.key(p.editor);
+    await settle();
+    const html = p.modal().innerHTML;
+    assert.ok(html.includes('Prompt reddedildi'), 'rejected reason expected');
+    assert.ok(!html.includes('Bağlantı Hatası'));
+    assert.strictEqual(p.modal().getElementById('pgrd-btn-justify'), null);
+    assert.strictEqual(p.modal().getElementById('pgrd-btn-mask'), null);
+    assert.strictEqual(p.pageClicks.length, 0);
   });
 
   section('Modal');
@@ -480,6 +511,54 @@ function justify(page, reason = JUSTIFICATION) {
     await settle();
     assert.strictEqual(p.ofType('CHECK_PROMPT').length, 1);
     assert.strictEqual(p.pageClicks.length, 1);
+  });
+
+  section('Fail closed: unrecognized editor, Turkish send button, early load');
+
+  await test('Enter in an unknown contenteditable is not forwarded and the fail-closed modal is shown', async () => {
+    const p = openSite('claude', handlers(ALLOW));
+    const unknown = p.el('div', { attrs: { contenteditable: 'true' }, text: 'Gizli 12345678901' });
+    const ev = p.key(unknown);
+    assert.strictEqual(ev.defaultPrevented, true);
+    assert.strictEqual(ev.immediatePropagationStopped, true);
+    assert.ok(p.modal(), 'modal must be shown');
+    assert.ok(p.modal().innerHTML.includes('Editör tanınamadı'), 'modal must give the editor-not-recognized reason');
+    assert.strictEqual(p.modal().getElementById('pgrd-btn-justify'), null, 'no send-anyway button');
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 0);
+  });
+
+  await test('Unknown editor: Shift+Enter and IME composition are not blocked; textarea is blocked like contenteditable', async () => {
+    const p = openSite('chatgpt', handlers(ALLOW));
+    const stray = p.el('textarea', { text: 'x' });
+    assert.strictEqual(p.key(stray, { shiftKey: true }).defaultPrevented, false);
+    assert.strictEqual(p.key(stray, { isComposing: true }).defaultPrevented, false);
+    assert.strictEqual(p.modal(), null);
+    assert.strictEqual(p.key(stray).defaultPrevented, true);
+    assert.ok(p.modal());
+  });
+
+  await test('Enter in a plain input[type=text] is not blocked', async () => {
+    const p = openSite('claude', handlers(ALLOW));
+    const input = p.el('input', { attrs: { type: 'text' } });
+    const ev = p.key(input);
+    assert.strictEqual(ev.defaultPrevented, false);
+    assert.strictEqual(ev.immediatePropagationStopped, false);
+    assert.strictEqual(p.modal(), null);
+  });
+
+  await test('Claude: a click on a button labelled "Mesajı gönder" is intercepted', async () => {
+    const p = openSite('claude', handlers(BLOCK));
+    p.send.setAttribute('aria-label', 'Mesajı gönder');
+    const ev = p.click(p.send);
+    assert.strictEqual(ev.defaultPrevented, true);
+    assert.strictEqual(p.pageClicks.length, 0);
+    await settle();
+    assert.strictEqual(p.ofType('CHECK_PROMPT').length, 1);
+    assert.ok(p.modal());
+  });
+
+  await test('Loading the script with document.body === null does not throw', () => {
+    assert.doesNotThrow(() => loadContent('claude.ai', handlers(ALLOW), { body: false }));
   });
 
   done();

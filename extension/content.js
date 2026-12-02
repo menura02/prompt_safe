@@ -28,7 +28,7 @@
     {
       hosts: ['claude.ai'],
       editor: ['div.ProseMirror[contenteditable="true"]'],
-      sendButton: ['button[aria-label="Send message" i]']
+      sendButton: ['button[aria-label="Send message" i]', 'button[aria-label*="gönder" i]']
     },
     {
       hosts: ['gemini.google.com'],
@@ -50,6 +50,26 @@
     risk_score: 1.0,
     violations: [{ type: 'SERVICE_UNAVAILABLE', value_masked: 'Backend Offline', confidence: 'HIGH' }],
     error: 'Yerel DLP analiz servisi ile bağlantı kurulamadı (Fail-Closed).'
+  };
+
+  // Enter pressed in a text field that is not the recognized prompt editor (the site may have
+  // changed its markup): nothing can be analyzed, so the keystroke is held back.
+  const EDITOR_UNKNOWN = {
+    blocked: true,
+    reason: 'EDITOR_NOT_RECOGNIZED',
+    risk_score: 1.0,
+    violations: [],
+    error: 'Prompt editörü tanınamadı (Fail-Closed).'
+  };
+
+  // Same limit as the backend; longer prompts are refused here and never sent.
+  const MAX_PROMPT_LENGTH = 100000;
+  const PROMPT_TOO_LONG = {
+    blocked: true,
+    reason: 'PROMPT_TOO_LONG',
+    risk_score: 1.0,
+    violations: [],
+    error: 'Prompt çok uzun (Fail-Closed).'
   };
 
   let busy = false; // an analysis or a modal is in progress: new send attempts are swallowed
@@ -156,6 +176,10 @@
         busy = false;
         return;
       }
+      if (text.length > MAX_PROMPT_LENGTH) {
+        showModal(text, PROMPT_TOO_LONG, attempt);
+        return;
+      }
       const res = await ask({
         type: 'CHECK_PROMPT',
         prompt: text,
@@ -198,7 +222,23 @@
     (document.documentElement || document.body).appendChild(host);
     const shadow = host.attachShadow({ mode: 'closed' });
 
-    const isOffline = data.reason === 'SERVICE_UNAVAILABLE' || data.violations?.some((v) => v.type === 'SERVICE_UNAVAILABLE');
+    // Fail-closed notices that are not an outage; each has its own title and text.
+    const NOTICES = {
+      EDITOR_NOT_RECOGNIZED: [
+        'Editör tanınamadı (Fail-Closed)',
+        'Bu alan PromptSafe tarafından tanınan prompt editörü değil, bu yüzden içerik denetlenemedi.'
+      ],
+      PROMPT_TOO_LONG: [
+        'Prompt çok uzun (Fail-Closed)',
+        `Prompt ${MAX_PROMPT_LENGTH.toLocaleString('tr-TR')} karakter sınırını aşıyor, bu yüzden denetlenemedi. Lütfen metni kısaltıp tekrar deneyin.`
+      ],
+      REJECTED: [
+        'Prompt reddedildi (Fail-Closed)',
+        'Analiz servisi bu prompt\'u kabul etmedi (çok büyük veya geçersiz). Servis çevrimiçi; lütfen metni kısaltıp tekrar deneyin.'
+      ]
+    };
+    const notice = NOTICES[data.reason];
+    const isOffline = !!notice || data.reason === 'SERVICE_UNAVAILABLE' || data.violations?.some((v) => v.type === 'SERVICE_UNAVAILABLE');
     const riskScore = typeof data.risk_score === 'number' ? data.risk_score : 1.0;
     const riskPercent = Math.round(riskScore * 100);
 
@@ -243,12 +283,16 @@
         </div>`
       : '';
 
+    const failTitle = notice ? notice[0] : 'DLP Servis Bağlantı Hatası (Fail-Closed)';
+    const failDesc = notice
+      ? notice[1]
+      : 'Yerel DLP analiz servisine (<code>http://127.0.0.1:8000</code>) erişilemedi.';
     const bodyHtml = isOffline
       ? `
         <div class="pgrd-offline-banner">
-          <div class="pgrd-offline-title">⛔ DLP Servis Bağlantı Hatası (Fail-Closed)</div>
+          <div class="pgrd-offline-title">⛔ ${failTitle}</div>
           <p class="pgrd-offline-desc">
-            Yerel DLP analiz servisine (<code>http://localhost:8000</code>) erişilemedi.<br>
+            ${failDesc}<br>
             Kurumsal güvenlik politikası gereği hassas veri sızıntısını önlemek için prompt gönderimi engellenmiştir.
           </p>
         </div>`
@@ -378,17 +422,29 @@
     intercept(editor);
   }
 
-  document.addEventListener(
+  // Text areas and rich editors count; plain <input> fields (search boxes etc.) do not.
+  const isTextEditor = (t) => !!t && (t.tagName === 'TEXTAREA' || t.isContentEditable === true);
+
+  // Registered on window (not document) so we run before capture listeners the page added on document.
+  window.addEventListener(
     'keydown',
     (e) => {
       if (sending || e.key !== 'Enter' || e.shiftKey || e.isComposing) return;
       const editor = findEditor();
-      if (editor && editor.contains(e.target)) swallow(e, editor);
+      if (editor && editor.contains(e.target)) {
+        swallow(e, editor);
+      } else if (isTextEditor(e.target)) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (busy) return;
+        busy = true;
+        showModal('', EDITOR_UNKNOWN, 0);
+      }
     },
     true
   );
 
-  document.addEventListener(
+  window.addEventListener(
     'click',
     (e) => {
       if (sending) return;
