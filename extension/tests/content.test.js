@@ -134,11 +134,10 @@ function justify(page, reason = JUSTIFICATION) {
     // composer has no send button yet: nothing outside the composer may be picked up
     assert.strictEqual(p.click(iconOnly).defaultPrevented, false);
     assert.strictEqual(p.click(p.el('svg', { parent: iconOnly })).defaultPrevented, false);
-    assert.strictEqual(p.click(sidebarSend).defaultPrevented, false);
 
     const send = p.el('button', { attrs: { 'aria-label': 'Send message' }, parent: form });
     assert.strictEqual(p.click(iconOnly).defaultPrevented, false);
-    assert.strictEqual(p.click(sidebarSend).defaultPrevented, false);
+    // (a click on sidebarSend itself is held back since #17: see the fail-closed tests)
     assert.strictEqual(p.click(send).defaultPrevented, true);
     await settle();
     assert.strictEqual(p.ofType('CHECK_PROMPT')[0].prompt, 'Gizli 12345678901');
