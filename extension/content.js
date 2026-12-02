@@ -28,7 +28,7 @@
     {
       hosts: ['claude.ai'],
       editor: ['div.ProseMirror[contenteditable="true"]'],
-      sendButton: ['button[aria-label="Send message" i]', 'button[aria-label*="gönder" i]']
+      sendButton: ['button[aria-label="Send message" i]', 'button[aria-label="Mesajı gönder" i]', 'button[aria-label="Mesaj gönder" i]']
     },
     {
       hosts: ['gemini.google.com'],
@@ -36,7 +36,9 @@
       sendButton: [
         'button[aria-label="Send message" i]',
         'button.send-button',
-        'button[aria-label*="Gönder" i]'
+        'button[aria-label="Gönder" i]',
+        'button[aria-label="Mesaj gönder" i]',
+        'button[aria-label="Mesajı gönder" i]'
       ]
     }
   ];
@@ -425,6 +427,11 @@
   // Text areas and rich editors count; plain <input> fields (search boxes etc.) do not.
   const isTextEditor = (t) => !!t && (t.tagName === 'TEXTAREA' || t.isContentEditable === true);
 
+  // True if the click landed on (or inside) a send button of any known site. The union of all
+  // sites is used on purpose: a send button we cannot tie to the editor must fail closed.
+  const isSendButtonClick = (t) =>
+    !!t && typeof t.closest === 'function' && SITES.some((s) => s.sendButton.some((sel) => t.closest(sel)));
+
   // Registered on window (not document) so we run before capture listeners the page added on document.
   window.addEventListener(
     'keydown',
@@ -450,7 +457,17 @@
       if (sending) return;
       const editor = findEditor();
       const button = editor && findSendButton(editor);
-      if (button && button.contains(e.target)) swallow(e, editor);
+      if (button && button.contains(e.target)) {
+        swallow(e, editor);
+      } else if (isSendButtonClick(e.target)) {
+        // A send button we cannot tie to a recognized editor (markup changed, or an
+        // edited-message composer): nothing can be analyzed, so the click is held back.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (busy) return;
+        busy = true;
+        showModal('', EDITOR_UNKNOWN, 0);
+      }
     },
     true
   );
