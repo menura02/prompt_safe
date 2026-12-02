@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   push:
   pull_request:
@@ -24,6 +27,8 @@ jobs:
         run: python eval/run_eval.py --min-recall 0.97 --min-precision 0.97
       - name: Detection eval (independent holdout set)
         run: python eval/run_eval.py --dataset eval/holdout.jsonl --min-recall 0.9 --min-precision 0.9
+      - name: Detection eval (blind holdout v2)
+        run: python eval/run_eval.py --dataset eval/holdout_v2.jsonl --min-recall 0.9 --min-precision 0.9
 
   extension:
     runs-on: ubuntu-latest
