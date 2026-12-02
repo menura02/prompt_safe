@@ -159,6 +159,35 @@ function justify(page, reason = JUSTIFICATION) {
     }
   });
 
+  await test('A prompt over 100,000 characters never reaches the backend and gets a "too long" modal, not the offline one', async () => {
+    for (const [len, tooLong] of [[100000, false], [100001, true]]) {
+      const p = openSite('chatgpt', handlers(BLOCK), 'a'.repeat(len));
+      p.key(p.editor);
+      await settle();
+      assert.strictEqual(p.ofType('CHECK_PROMPT').length, tooLong ? 0 : 1, `length ${len}`);
+      if (tooLong) {
+        const html = p.modal().innerHTML;
+        assert.ok(html.includes('Prompt çok uzun'), 'too-long reason expected');
+        assert.ok(!html.includes('Bağlantı Hatası'), 'must not claim the backend is offline');
+        assert.strictEqual(p.modal().getElementById('pgrd-btn-justify'), null);
+        assert.strictEqual(p.modal().getElementById('pgrd-btn-mask'), null);
+      }
+    }
+  });
+
+  await test('A REJECTED reply shows its own modal text, not "backend offline", and nothing is sent', async () => {
+    const rejected = { success: false, data: { blocked: true, reason: 'REJECTED', risk_score: 1.0, violations: [] } };
+    const p = openSite('claude', { CHECK_PROMPT: () => rejected });
+    p.key(p.editor);
+    await settle();
+    const html = p.modal().innerHTML;
+    assert.ok(html.includes('Prompt reddedildi'), 'rejected reason expected');
+    assert.ok(!html.includes('Bağlantı Hatası'));
+    assert.strictEqual(p.modal().getElementById('pgrd-btn-justify'), null);
+    assert.strictEqual(p.modal().getElementById('pgrd-btn-mask'), null);
+    assert.strictEqual(p.pageClicks.length, 0);
+  });
+
   section('Modal');
 
   await test('The modal lives in a closed shadow root (not reachable from page scripts)', async () => {
