@@ -365,7 +365,7 @@ DASHBOARD_HEADERS = {
 @app.get("/dashboard", response_class=HTMLResponse, tags=["Dashboard"])
 async def serve_dashboard(request: Request):
     """
-    Renders the Jinja2 Incident Dashboard with live stats and decrypted audit records.
+    Renders the Jinja2 Incident Dashboard: stats and the latest 100 decrypted records, rendered once per request.
     """
     try:
         stats = database.get_stats()
@@ -401,7 +401,7 @@ async def serve_dashboard(request: Request):
 @app.get("/api/stats", tags=["Dashboard"])
 async def get_dashboard_stats():
     """
-    Returns aggregated audit metrics in JSON format for client-side refresh.
+    Returns aggregated audit metrics in JSON format.
     """
     return database.get_stats()
 

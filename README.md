@@ -11,6 +11,21 @@
 
 The solution couples a lightweight **Google Chrome Extension (Manifest V3)** with a high-performance **Python FastAPI Backend**, **DLP Detection Engine**, and a **Fernet-encrypted (AES-128-CBC + HMAC-SHA256) SQLite Audit Store & Incident Dashboard**.
 
+### At a glance (v0.14.0)
+
+| | |
+|---|---|
+| Detected types | 6: TCKN, payment card, TR IBAN, API key (7 providers), JWT, PEM private key |
+| Blind holdout v2 (107 prompts) | precision **0.973**, recall **1.000**, F1 **0.986** |
+| Internal eval set (154 prompts) | precision 1.000, recall 1.000 |
+| Automated tests | 361 backend (pytest) + 79 extension (Node) |
+| Prompt size limit | 100,000 characters (extension and backend) |
+| Request body limit | 1,000,000 bytes |
+| Extension timeout | 5 s, then fail-closed |
+| Typical analysis time | ~1 ms for a 950-character prompt |
+| Code size | ~1,100 lines of Python backend, ~600 lines of extension JS (tests and the dashboard template not counted) |
+| Verified in a real browser | **No** (see [docs/MANUAL_TEST.md](docs/MANUAL_TEST.md)) |
+
 ---
 
 ## 📑 Table of Contents
@@ -86,10 +101,11 @@ sequenceDiagram
     participant DB as SQLite + Fernet
 
     U->>CS: Writes prompt + Enter/Click
-    CS->>CS: Captured at event capture phase<br/>stopImmediatePropagation()
+    CS->>CS: Captured on window, capture phase<br/>stopImmediatePropagation()
+    CS->>CS: Over 100,000 characters? Block ("Prompt çok uzun")
     CS->>BG: chrome.runtime.sendMessage({prompt, site})
-    BG->>API: POST /api/analyze {prompt, site}
-    API->>API: Regex + TCKN Algo + Luhn + Context Scoring
+    BG->>API: POST /api/analyze {prompt, site} (5 s timeout)
+    API->>API: Normalize + regex + TCKN/Luhn/mod-97 checks + context scoring
     
     alt No Violation
         API-->>BG: {blocked: false}
@@ -103,20 +119,22 @@ sequenceDiagram
         alt Redact & Send
             U->>CS: Clicks "Maskele ve Gönder"
             CS->>BG: Log → REDACTED
-            CS->>CS: Write redacted text to textarea
-            CS->>CS: Simulate submission
+            BG->>API: POST /api/log (server re-masks, encrypts, saves)
+            CS->>CS: Only if logged: write redacted text, then submit
         else Justify & Send
-            U->>CS: Writes justification + clicks "Gerekçe ile Gönder"
+            U->>CS: Clicks "Gerekçe ile Gönder", writes ≥10 chars, clicks "Onayla ve Gönder"
             CS->>BG: Log → JUSTIFIED + justification text
-            CS->>CS: Simulate original submission
+            BG->>API: POST /api/log (server re-masks, encrypts, saves)
+            CS->>CS: Only if logged: submit original text
         else Cancel
             U->>CS: Clicks "İptal"
             CS->>BG: Log → CANCELLED
-            CS->>CS: Close modal, do nothing
+            BG->>API: POST /api/log
+            CS->>CS: Close modal, send nothing
         end
-        
-        BG->>API: POST /api/log {incident_data}
-        API->>DB: Encrypt (Fernet) and save
+    else Backend offline, timeout, 5xx, 413/422
+        BG-->>CS: {action: "BLOCK", reason}
+        CS->>CS: Fail-closed notice, only a "Kapat" button
     end
 ```
 
@@ -133,8 +151,17 @@ sequenceDiagram
    - All backend communication is routed through the isolated `background.js` Service Worker via secure `chrome.runtime` message passing.
 
 3. **Strict Fail-Closed Enforcement**:
-   - If the backend inspection service is unreachable, crashing, or returns a 500 error, the extension defaults to **blocking the prompt submission entirely**.
-   - Submissions are not allowed through uninspected during backend outages (within the limits listed under Known Limitations).
+   - The extension blocks the submission and shows a notice with only a **Kapat** button when it cannot get a clear "no violation" answer. Each case has its own notice:
+
+     | Case | Notice |
+     |---|---|
+     | Backend unreachable, no answer within **5 s**, an HTTP error other than 413/422, unparseable JSON, or the extension's service worker does not answer | "DLP Servis Bağlantı Hatası" (offline) |
+     | Prompt longer than **100,000** characters (checked before any request) | "Prompt çok uzun" |
+     | Backend answers 413 or 422 | "Prompt reddedildi" |
+     | Enter in a text area or rich-text editor that is not the recognized editor (plain `<input>` fields are ignored), or a click on a known send button with no recognized editor | "Editör tanınamadı" |
+
+   - Any answer other than an explicit `blocked: false` counts as blocked.
+   - The limits of this guarantee are listed under Known Limitations (for example #27: an unknown send button still passes on click).
 
 4. **Shadow DOM (closed Shadow Root)**:
    - The security warning modal is injected into a **closed Shadow Root** (`element.attachShadow({ mode: 'closed' })`). This keeps host website styles from altering the modal appearance and makes it harder for page scripts to reach the modal's DOM or button events; it is a hardening measure, not a hard security boundary.
@@ -151,7 +178,22 @@ sequenceDiagram
 The backend listens on loopback only and has no CORS. Two checks run on every request:
 
 1. **Host allowlist** (`127.0.0.1:8000`, `localhost:8000`): blocks DNS rebinding, where an attacker's domain resolves to 127.0.0.1.
-2. **`X-PromptSafe-Client: extension` header on `/api/*`**: a custom header forces a CORS preflight, which fails because no CORS is configured, so web pages (including the AI sites themselves) cannot call or read the API. The extension's service worker has `host_permissions` for localhost and adds the header itself.
+2. **`X-PromptSafe-Client: extension` header on `/api/*`**: a custom header forces a CORS preflight, which fails because no CORS is configured, so web pages (including the AI sites themselves) cannot call or read the API. The extension's service worker has `host_permissions` for `127.0.0.1:8000` and `localhost:8000` and adds the header itself.
+
+Further limits on every request:
+
+| Limit | Value | What happens |
+|---|---|---|
+| Request body (`Content-Length`) | 1,000,000 bytes | 413 before the body is parsed (chunked bodies are not capped; acceptable on loopback) |
+| `prompt` / `redacted_prompt` | 100,000 characters | 422 |
+| `justification` | 2,000 characters | 422 |
+| `site` / `value_masked` / `type` / `confidence` | 255 / 255 / 64 / 16 characters | 422 |
+| `violations` per log | 100 items | 422 |
+| `/api/incidents?limit=` | 1–500 | 422 |
+
+Every `/api/*` response, including early 400/403/413 rejections, carries `Cache-Control: no-store` and `X-Content-Type-Options: nosniff`.
+`/api/analyze` and `/api/log` run in FastAPI's threadpool, so one slow analysis does not stall other requests.
+`/api/log` runs the analyzer again on `justification`, `redacted_prompt` and each `value_masked` and stores the masked text, so a raw ID or card number sent by a client is not stored.
 
 Other processes on the same machine are outside this threat model (see Known Limitations).
 
@@ -172,8 +214,11 @@ promptsafe/
 │   ├── version.py                  # Single-source version string
 │   └── tests/
 │       ├── test_analyzer.py        # Unit tests for DLP detection algorithms & edge cases
-│       ├── test_detection.py       # Evasion, new secret types, performance, eval regression
-│       ├── test_api_security.py    # Host/header guards, schemas, no raw prompt at rest
+│       ├── test_detection.py       # Evasion, separators, secret types, performance, eval regression
+│       ├── test_redaction.py       # No secret survives redaction (overlaps, PEM without END, property test)
+│       ├── test_api_security.py    # Host/header guards, body cap, no-store headers, threadpool, no raw prompt at rest
+│       ├── test_log_remask.py      # /api/log re-masks client-supplied fields
+│       ├── test_key_format.py      # Key file must be a canonical 44-character Fernet key
 │       ├── test_backend.py         # Integration tests for endpoints, DB & encryption
 │       └── test_adversarial.py     # Stress tests (concurrency, SQLi, XSS, fuzzing)
 ├── extension/
@@ -182,12 +227,20 @@ promptsafe/
 │   ├── content.js                  # DOM capture interceptor & Shadow DOM UI injection
 │   ├── styles.css                  # Scoped modal styles (pgrd- namespace)
 │   └── tests/
-│       └── *.test.js               # Node.js tests for Manifest V3, content scripts & fail-closed behavior
+│       ├── harness.js              # Simulated DOM / chrome.* harness
+│       ├── content.test.js         # Content script: interception, modal, fail-closed reasons
+│       ├── edge-cases.test.js      # Service worker: timeouts, HTTP errors, malformed answers
+│       └── adversarial.test.js     # Manifest checks, XSS in modal, races, length boundary
 ├── eval/
-│   ├── dataset.jsonl               # Labeled synthetic eval set (154 prompts)
-│   ├── holdout.jsonl               # Independent holdout set (94 prompts, written blind to the analyzer)
+│   ├── dataset.jsonl               # Labeled synthetic eval set (154 prompts, regression set)
+│   ├── holdout.jsonl               # Holdout v1 (94 prompts; no longer fully blind)
+│   ├── holdout_v2.jsonl            # Blind holdout v2 (107 prompts, frozen)
+│   ├── HOLDOUT_V2_RESULTS.md       # Holdout v2 baseline (v0.13.1) and rules
+│   ├── generate_dataset.py         # Generator for the internal set
 │   └── run_eval.py                 # Precision / recall report and CI gate
-├── .github/workflows/ci.yml        # CI: pytest (3.12, 3.13), eval gates, extension tests
+├── .github/
+│   ├── workflows/ci.yml            # CI: pytest (3.12, 3.13), three eval gates, extension tests; read-only token
+│   └── dependabot.yml              # Weekly pip and GitHub Actions updates
 ├── docs/
 │   ├── ARCHITECTURE.md             # Interface contracts, feature inventory & milestones
 │   ├── MANUAL_TEST.md              # Manual browser test checklist (UNVERIFIED, not yet run)
@@ -293,7 +346,7 @@ The DLP engine uses real algorithmic validators (Mod10/Mod11 and Luhn checksums)
 | `10000000214` | ✅ **Valid Checksum** | Positive detection test |
 | `12345678900` | ❌ **Invalid Checksum** | False-positive prevention test |
 | `00000000000` | ❌ **Starts with 0** | Edge case boundary test |
-| `11111111110` | ❌ **Invalid Checksum** | Edge case boundary test |
+| `11111111111` | ❌ **Invalid Checksum** | Edge case boundary test |
 
 #### 2. Payment Cards (Credit / Debit)
 | Card Number | Luhn Status | Card Brand | Context Score |
@@ -307,10 +360,10 @@ The DLP engine uses real algorithmic validators (Mod10/Mod11 and Luhn checksums)
 #### 3. Developer & Cloud API Keys
 | API Key Sample | Target Provider | Pattern Rule |
 |---|---|---|
-| `sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` | OpenAI API Key | `sk-proj-[A-Za-z0-9_-]{40,}` |
-| `AKIAIOSFODNN7EXAMPLE` | AWS Access Key | `AKIA[0-9A-Z]{16}` |
-| `ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij` | GitHub Personal Token | `ghp_[A-Za-z0-9]{36}` |
-| `AIzaSyA-EXAMPLE000000000000000000000000` | Google Cloud API Key | `AIza[0-9A-Za-z\\-_]{35}` |
+| `sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` | OpenAI API Key | `sk-(?:proj\|svcacct\|admin)-[A-Za-z0-9_-]{20,}` |
+| `AKIAIOSFODNN7EXAMPLE` | AWS Access Key | `(?:AKIA\|ASIA)[0-9A-Z]{16}` |
+| `ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij` | GitHub Token | `(?:ghp\|gho\|ghu\|ghs\|ghr)_[A-Za-z0-9]{36,}` |
+| `AIzaSyA-EXAMPLE000000000000000000000000` | Google Cloud API Key | `AIza[0-9A-Za-z_-]{35}` |
 
 ---
 
@@ -393,7 +446,7 @@ To verify that the system securely protects data even during server downtime or 
    - The extension waits at most 5 seconds for the backend before treating it as offline.
    - This flow is covered by simulated-DOM tests only; see [docs/MANUAL_TEST.md](docs/MANUAL_TEST.md) for the checks that still need a real browser.
 4. **Restore Service**:
-   - Restart the backend (`uvicorn main:app --port 8000`), and normal operation resumes instantly.
+   - Click **Kapat**, restart the backend (`uvicorn main:app --host 127.0.0.1 --port 8000` from `backend/`), and the next prompt is checked normally without reloading the page.
 
 ---
 
@@ -455,13 +508,49 @@ python eval/run_eval.py --dataset eval/holdout.jsonl         # holdout v1
 python eval/run_eval.py --dataset eval/holdout_v2.jsonl      # blind holdout v2
 ```
 
+Per category, v0.14.0:
+
+| Category | Internal set (TP / FP / FN) | Holdout v2 (TP / FP / FN) | Holdout v2 precision / recall |
+|---|---|---|---|
+| TCKN | 27 / 0 / 0 | 14 / 0 / 0 | 1.000 / 1.000 |
+| CREDIT_CARD | 35 / 0 / 0 | 21 / 0 / 0 | 1.000 / 1.000 |
+| IBAN | 7 / 0 / 0 | 10 / 0 / 0 | 1.000 / 1.000 |
+| API_KEY | 21 / 0 / 0 | 18 / 2 / 0 | 0.900 / 1.000 |
+| JWT | 3 / 0 / 0 | 5 / 0 / 0 | 1.000 / 1.000 |
+| PRIVATE_KEY | 6 / 0 / 0 | 4 / 0 / 0 | 1.000 / 1.000 |
+| **Total** | **99 / 0 / 0** | **72 / 2 / 0** | **0.973 / 1.000** |
+
+Holdout v2 by row type: 37 positive, 26 evasion, 44 negative rows; 2 of the 44 negative rows (4.5%) get a false finding.
+
 CI fails if internal precision/recall drop below 0.97 or either holdout below 0.9.
 
 ---
 
 ## 🧪 Automated Test Suite & Verification
 
-The project includes test suites spanning unit tests, integration tests, adversarial stress tests, and browser DOM simulation tests. Test counts change between releases, so run the suites to see current results.
+The project includes test suites spanning unit tests, integration tests, adversarial stress tests, and browser DOM simulation tests.
+
+Test counts at v0.14.0 (they change between releases; run the suites for current numbers):
+
+| Suite | File | Tests |
+|---|---|---|
+| Backend (pytest) | `test_detection.py` | 161 |
+| | `test_redaction.py` | 109 |
+| | `test_api_security.py` | 41 |
+| | `test_analyzer.py` | 14 |
+| | `test_adversarial.py` | 14 |
+| | `test_backend.py` | 12 |
+| | `test_log_remask.py` | 7 |
+| | `test_key_format.py` | 3 |
+| | **Backend total** | **361** |
+| Extension (Node) | `content.test.js` | 53 |
+| | `edge-cases.test.js` (service worker) | 19 |
+| | `adversarial.test.js` | 7 |
+| | **Extension total** | **79** |
+
+Compared with v0.13.1: 210 backend tests and 64 extension tests.
+
+CI runs pytest on Python 3.12 and 3.13, the three eval gates, and the extension tests on Node 22, with a read-only token.
 
 ### Running Backend & Detection Tests (Pytest)
 
@@ -512,10 +601,12 @@ PromptSafe is a proof of concept and carries no compliance certification. The po
 ## ⚠️ Known Limitations / Bilinen Sınırlar
 
 - Detection is regex + checksum based (TCKN, Luhn, key patterns); there is no context understanding or ML/NER, so both false negatives and false positives occur.
-- File attachments, drag-and-drop, long pastes that the site converts to an attachment, and the message-edit flow are **not inspected**.
-- Site DOM selectors can break when ChatGPT, Claude or Gemini change their UI. If no selector matches, the page works normally and nothing is inspected (fail-open at the DOM level; fail-closed applies once a prompt is captured). Claude's send button is matched by its English `aria-label`, so a localized UI may let mouse clicks through (Enter is still captured).
+- File attachments, drag-and-drop and long pastes that the site converts to an attachment are **not inspected**.
+- Message edits are not inspected. Enter in an edit box is held back with the "Editör tanınamadı" notice, but an edit's Save / submit button that matches none of the known send-button selectors still passes on click (#27).
+- Site DOM selectors can break when ChatGPT, Claude or Gemini change their UI. Enter in an unrecognized text editor and clicks on a known send button with no recognized editor are blocked (fail-closed). A send button whose markup matches none of the known selectors is not caught on click; Enter is still caught. Claude's send button is matched in English (`Send message`) and Turkish (`Mesajı gönder`, `Mesaj gönder`); Gemini's real button label has not been checked.
 - The extension has only been tested against a simulated DOM. Interception, redaction and the modal have not been verified in a real browser on ChatGPT, Claude or Gemini; the checklist is in [docs/MANUAL_TEST.md](docs/MANUAL_TEST.md) and has not been run.
-- Other processes on the local machine can reach the `localhost` API (local malware is outside the threat model).
+- Worst-case analysis time is close to the extension's 5 s timeout: a 100,000-character input of `4 ` repeated took about 1.5–2 s on an idle machine and 4.4–4.7 s on a busy desktop (v0.13.1: 3.7–5.2 s on the same busy desktop), and more under heavy parallel load (3.3–6.8 s seen in one review run). Past 5 s the extension blocks the prompt (fail-closed, not a leak). Normal prompts are fast: about 1 ms for a 950-character prompt and about 0.1 s for 100,000 characters of prose. Tracked in #23.
+- Other processes on the local machine can reach the API on `127.0.0.1:8000` (local malware is outside the threat model).
 - The encryption key lives on the same machine as the database, so an attacker with access to the host can decrypt the audit data.
 - The extension can be disabled or removed by the user; enforcement would require mandatory installation via enterprise browser policy.
 
@@ -523,10 +614,10 @@ PromptSafe is a proof of concept and carries no compliance certification. The po
 
 PromptSafe is meant to catch **accidental** pasting of sensitive data by a user on one machine. It is not a defense against a determined user or against other software on the same machine. Limits that follow from the current code:
 
-- **Key file next to the database, weak permissions on Windows.** The key is created at `backend/.encryption_key` and the database at `backend/promptsafe.db` (both paths can be changed with `PROMPTSAFE_KEY_FILE` and `PROMPT_GUARD_DB_PATH`). The key file is created with mode `0o600`, which restricts it to the owner on macOS/Linux. On Windows Python does not apply POSIX permissions (only the read-only flag is affected), so the file gets the folder's normal access rules. Anyone who can read the `backend/` folder can read both files and decrypt the audit data.
+- **Key file next to the database, weak permissions on Windows.** The key is created at `backend/.encryption_key` and the database at `backend/promptsafe.db` (both paths can be changed with `PROMPTSAFE_KEY_FILE` and `PROMPT_GUARD_DB_PATH`). The key file is created with mode `0o600`, which restricts it to the owner on macOS/Linux. On Windows Python does not apply POSIX permissions (only the read-only flag is affected), so the file gets the folder's normal access rules: on Windows, anyone who can read the `backend/` folder can read both files and decrypt the audit data. On macOS and Linux the key file is readable by its owner only, so the risk is limited to that user account (and root).
 - **No login on the dashboard.** `/dashboard` returns decrypted redacted prompts and justifications to any local client that passes the Host check (no client header needed). `/api/*` is protected only by the custom header, which any local process can send.
-- **Numeric tables can cause false positives.** Detection is checksum based: a random 11-digit number passes the TCKN check about 1 time in 100, and a random digit run passes Luhn about 1 time in 10 (before the card brand/length checks). Spreadsheets, ID lists or numeric tables pasted into a prompt can therefore be flagged and masked. Any finding blocks, so a false positive costs the user a "Gerekçe ile Gönder" or a masked prompt.
-- **`/api/log` records are self-reported.** The server stores what the local client sends. It does not check that a prompt was analyzed, that the action matches what really happened, or that `redacted_prompt` is actually redacted. A local process that sends the header can add false records, and a disabled or removed extension leaves no record at all. The audit log is evidence of what the extension reported, nothing more.
+- **Numeric tables can cause false positives.** Detection is checksum based: a random 11-digit number passes the TCKN check about 1 time in 100, and a random digit run passes Luhn about 1 time in 10 (before the card brand/length checks). Spreadsheets, ID lists or numeric tables pasted into a prompt can therefore be flagged and masked. Any finding blocks, so a false positive costs the user a "Gerekçe ile Gönder" or a masked prompt. Measured on random 20-row documents: about 9% of single-space-separated number tables and about 4% of date + amount rows get a TCKN finding; tab-separated tables, phone lists and double-space tables get none (see [Detection Quality](#-detection-quality), #29).
+- **`/api/log` records are self-reported.** The server stores what the local client sends. Since v0.14.0 it re-masks `justification`, `redacted_prompt` and `value_masked`, so raw IDs, cards or keys in those fields are not stored. It still does not check that a prompt was analyzed or that the action matches what really happened, and `site`, `type` and `confidence` are stored as sent (#28). A local process that sends the header can add false records, and a disabled or removed extension leaves no record at all. The audit log is evidence of what the extension reported, nothing more.
 
 ### Production'a giderken (Path to Production)
 - Store the encryption key in an OS keystore or KMS instead of next to the DB.
