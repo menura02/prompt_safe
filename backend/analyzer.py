@@ -9,7 +9,9 @@ Pipeline:  normalize -> detect on normalized text -> resolve overlaps -> redact 
 2. Detectors (each returns Match objects in normalized coordinates):
    TCKN (checksum), payment cards (Luhn + brand prefix), IBAN (mod-97), and one PATTERNS
    table for API keys, JWTs and PEM private keys.
-3. resolve_overlaps(): earliest, then longest match wins; the rest are dropped.
+3. merge_spans(): overlapping matches are merged into one span covering all of them, so no part of
+   a secret stays visible. Partially overlapping findings all stay in `violations`; a match fully
+   inside another one is not reported separately.
 4. Public contract: analyze_prompt(prompt, site=None) -> dict (see its docstring).
 """
 
@@ -222,7 +224,10 @@ def _mask_secret(kind: str, raw: str) -> str:
 
 _PEM_BEGIN_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _PEM_END_RE = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
-_PEM_BODY_RE = re.compile(r"(?:\r?\n[A-Za-z0-9+/]{8,}={0,2}[ \t]*)*")  # END missing: base64 lines after BEGIN
+# END missing: base64 chunks after BEGIN. A chunk may follow a real or literal-backslash "\n" line break,
+# spaces or tabs (indent, blank lines, space-separated). Separators and chunks share no characters, so
+# the match is linear (no backtracking).
+_PEM_BODY_RE = re.compile(r"(?:(?:\r?\n|(?:\\r)?\\n|[ \t])+[A-Za-z0-9+/]{8,}={0,2})*")
 
 
 def find_pem(text: str) -> List[Match]:
@@ -250,15 +255,21 @@ def find_secrets(text: str) -> List[Match]:
 
 
 # --------------------------------------------------------------------------- orchestration
-def resolve_overlaps(matches: List[Match]) -> List[Match]:
-    """Earliest start wins, longer wins on ties; overlapping losers are dropped."""
-    kept: List[Match] = []
-    last_end = 0
+def merge_spans(matches: List[Match]) -> Tuple[List[Match], List[List[Any]]]:
+    """Return (findings, spans). Matches are sorted by start, longest first. A match that overlaps the last
+    span extends it; a match fully inside it (e.g. a card-like digit run inside an API key) is not a separate
+    finding. A merged span keeps the first match's placeholder."""
+    findings: List[Match] = []
+    spans: List[List[Any]] = []  # [start, end, placeholder]
     for m in sorted(matches, key=lambda x: (x.start, -x.end)):
-        if m.start >= last_end:
-            kept.append(m)
-            last_end = m.end
-    return kept
+        if spans and m.end <= spans[-1][1]:
+            continue
+        findings.append(m)
+        if spans and m.start < spans[-1][1]:
+            spans[-1][1] = m.end  # partial overlap: extend the last span
+        else:
+            spans.append([m.start, m.end, m.placeholder])
+    return findings, spans
 
 
 def analyze_prompt(prompt: str, site: Optional[str] = None) -> Dict[str, Any]:
@@ -274,15 +285,15 @@ def analyze_prompt(prompt: str, site: Optional[str] = None) -> Dict[str, Any]:
         return clean
 
     text, index_map = normalize(prompt)
-    matches = resolve_overlaps(find_tckn(text) + find_cards(text) + find_ibans(text) + find_secrets(text))
+    matches, spans = merge_spans(find_tckn(text) + find_cards(text) + find_ibans(text) + find_secrets(text))
     if not matches:
         return clean
 
     # Redact on the ORIGINAL prompt: map normalized spans back through index_map.
     parts, pos = [], 0
-    for m in matches:
-        start, end = index_map[m.start], index_map[m.end - 1] + 1
-        parts += [prompt[pos:start], m.placeholder]
+    for a, b, placeholder in spans:
+        start, end = index_map[a], index_map[b - 1] + 1
+        parts += [prompt[pos:start], placeholder]
         pos = end
     parts.append(prompt[pos:])
 
