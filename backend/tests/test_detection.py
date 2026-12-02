@@ -343,3 +343,82 @@ def test_card_worst_cases_stay_fast(text):
     # The bound that matters is the extension's 5 s request timeout (a slower answer fails closed).
     # Locally ~1.6 s; CI runners are slower, so assert a 4 s budget, still under that timeout.
     assert time.perf_counter() - t < 4
+
+
+# ------------------------------------------------------------------ TCKN / IBAN separator parity with cards
+@pytest.mark.parametrize("text", [
+    "TC: 100000001\n46", "TC: 1000000\n0146", "TC: 100 \n 000 001 46",
+    "TCKN: 100–000–001–46",
+    "TCKN: 100/000/001/46", "TCKN: 100_000_001_46",
+])
+def test_tckn_card_style_separators(text):
+    res = analyze_prompt(text)
+    assert [v["type"] for v in res["violations"]] == ["TCKN"]
+    assert res["redacted_prompt"].startswith("TC") and res["redacted_prompt"].endswith("[GİZLİ_TCKN]")
+    assert not any(c.isdigit() for c in res["redacted_prompt"])
+
+
+@pytest.mark.parametrize("text", ["TCKN: 100\t000\t001\t46", "TCKN: 100  000  001  46"])
+def test_tckn_tab_and_double_space_are_not_detected(text):
+    # Known, accepted miss (deliberate-evasion form): the trade-off for not flagging spreadsheets.
+    assert "TCKN" not in types(text)
+
+
+def test_tckn_mask_shows_only_last_two_digits():
+    import re
+    for text in [f"TCKN {TCKN}", "TCKN 10000000214", "TC: 100000001\n46"]:
+        assert re.fullmatch(r"\*{9}\d{2}", analyze_prompt(text)["violations"][0]["value_masked"])
+
+
+def test_tckn_two_line_breaks_are_not_joined():
+    assert types("TC: 100000001\n\n46") == []
+
+
+_IBAN_GROUPS = [IBAN[:4], IBAN[4:8], IBAN[8:12], IBAN[12:16], IBAN[16:20], IBAN[20:24], IBAN[24:]]
+
+
+@pytest.mark.parametrize("text", [
+    "IBAN: TR 33 0006 1005 1978 6457 8413 26",
+    "IBAN: " + "\n".join(_IBAN_GROUPS[:3]) + "\n" + " ".join(_IBAN_GROUPS[3:]),
+    "IBAN: " + "  ".join(_IBAN_GROUPS),
+    "IBAN: " + ".".join(_IBAN_GROUPS),
+    "IBAN: " + "\t".join(_IBAN_GROUPS),
+    "IBAN: " + "/".join(_IBAN_GROUPS),
+    "IBAN: " + "_".join(_IBAN_GROUPS),
+    "IBAN: " + "–".join(_IBAN_GROUPS),
+    f"IBAN: {IBAN[:4]} \n {IBAN[4:]}",
+])
+def test_iban_card_style_separators(text):
+    res = analyze_prompt(text)
+    assert [v["type"] for v in res["violations"]] == ["IBAN"]
+    assert res["redacted_prompt"] == "IBAN: [GİZLİ_IBAN]"
+
+
+@pytest.mark.parametrize("text", ["1 " * 50000, "TR" + "1 " * 50000, "1\n" * 50000, "TR" + "1\n" * 50000])
+def test_tckn_iban_worst_cases_stay_fast(text):
+    import time
+    t = time.perf_counter()
+    analyze_prompt(text)
+    assert time.perf_counter() - t < 4
+
+
+# A TCKN broken across a line break must stand alone: joining neighbouring rows of a numeric list
+# produced checksum-valid numbers in 40-48% of random 20-row phone lists.
+def test_phone_list_has_no_tckn():
+    import random
+    rnd = random.Random(7)
+    rows = ["0%d%d%d %d%d%d %d%d %d%d" % tuple([rnd.randint(1, 9)] * 3 + [rnd.randint(0, 9) for _ in range(7)])
+            for _ in range(20)]
+    assert "TCKN" not in types("\n".join(rows))
+
+
+def test_checksum_valid_join_across_list_lines_is_not_a_tckn():
+    # "10000" + "000146" is a valid TCKN, but here it only joins two rows of a longer list
+    assert "TCKN" not in types("48213\n10000\n000146\n77520\n31904")
+    assert types("48213 \n10000\n000146") == []
+
+
+def test_numeric_tsv_with_checksum_valid_tab_join_has_no_tckn():
+    # The TCKN checksum passes ~1 in 100 random numbers, so a wide gap (tab, double space) would
+    # block pasted spreadsheets. "1000<TAB>0000146" is a valid TCKN, but here it is just two cells.
+    assert "TCKN" not in types("52\t1000\t0000146\t8\n31\t7\t44\t90\n6\t255\t1\t4021")

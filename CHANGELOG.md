@@ -4,6 +4,68 @@ All notable changes to PromptSafe are documented here. The project follows
 [Semantic Versioning](https://semver.org/). It is a proof of concept and stays
 on 0.x: minor bumps may contain breaking changes.
 
+## [0.14.1]
+
+Documentation release. Detection and API behaviour are the same as 0.14.0.
+
+### Added
+- README "At a glance" table, per-category eval tables, per-file test counts, API limits table and fail-closed notice table (#31).
+- `docs/ARCHITECTURE.md`: limits and timeouts table, file sizes, test and eval-set counts (#31).
+- `docs/MANUAL_TEST.md`: rows for the Turkish Claude label, an unknown editor, a too-long prompt and a backend rejection; the Gemini send-button row is marked to run first (#31).
+
+### Changed
+- Known limitations and threat model describe 0.14.0 behaviour: fail-closed on unknown editors, `/api/log` re-masking,
+  key-file exposure limited to Windows, measured worst-case timings and false-positive rates (#31).
+- The end-to-end sequence diagram logs before sending and shows the fail-closed branch (#19).
+
+### Fixed
+- The README listed `11111111110` as an invalid TCKN sample; it is checksum-valid. The sample is now `11111111111` (#31).
+- The README API key pattern column now matches `analyzer.py` (#31).
+- `CHECK_PROMPT` and `LOG_INCIDENT` message shapes in `docs/ARCHITECTURE.md` match the code (#31).
+- Dashboard subtitle no longer says "Real-time", and two `main.py` docstrings no longer claim live refresh (#19).
+- MANUAL_TEST X1 has the "Kapat" step (#19).
+
+## [0.14.0]
+
+### Added
+- Blind holdout v2 eval set (`eval/holdout_v2.jsonl`, 107 synthetic rows written without access to the
+  analyzer or the other eval files) with a CI gate at 0.9. v0.13.1 baseline: 0.959 / 0.972; v0.14.0: 0.973 / 1.000 (#10).
+- Threat model, limits and an UNVERIFIED manual browser test checklist (`docs/MANUAL_TEST.md`) (#7).
+- The extension tells "prompt too long" (over 100,000 characters, checked before calling the backend) and
+  "rejected by the backend" (413/422) apart from "backend offline". All three still block (#5).
+- Dependabot for pip and GitHub Actions (#6).
+
+### Changed
+- TCKN mask is now `*********NN` (2 of 11 digits) instead of `100***0146`; old database rows are not migrated (#8).
+- IBAN accepts the card separator set (space, `.`, `-`, `_`, `/`, tab, dash variants, up to 3 characters) and one line
+  break, and `TR 33 …`. TCKN accepts one separator character (space, `.`, `-`, `_`, `/`, dash variants; no tab, no double
+  space), and a TCKN split across one line break only if it stands alone as a whole digit run. Tab- or double-space-split
+  TCKNs are a known, accepted miss (#8).
+- The extension calls `http://127.0.0.1:8000` instead of `localhost`, which may resolve to IPv6 (#5).
+- Content-script listeners are registered on `window` in the capture phase and the script runs at `document_start` (#4).
+- Overlapping matches are merged into one masked span instead of dropping the later match; all findings are reported (#2).
+- CI token is read-only; uvicorn, cryptography, jinja2 and pytest are capped below their next major version (#6).
+
+### Fixed
+- `/api/analyze` ran the analyzer on the event loop, so one slow request stalled every other request; it now runs in the threadpool (#3).
+- The key file is checked for the canonical 44-character Fernet format, because cryptography 51 accepts unpadded keys (#18).
+- README dashboard claims ("real-time", "all events") corrected; "Today" is UTC (#7).
+
+### Security
+- Redaction leaks: a secret glued after another match, and PEM keys without an END line (literal `\n`, indentation,
+  blank lines, space-separated chunks), are now fully masked (#2). Remaining forms (JSON-escaped `\/`, literal `\t`,
+  a lone literal `\r`) still leak: #22.
+- Fail closed when the chat editor is not recognized: Enter in an unknown editor and clicks on a send button with no
+  recognized editor are blocked with a notice instead of sending unchecked (#4, #17). A send button that matches none of
+  the known selectors (an edit-submit button such as Claude's Save; Gemini's real button is unverified) still passes on
+  click: #27.
+- Claude's Turkish send button (`Mesajı gönder`) is matched exactly and intercepted (#4, #17).
+- Requests with a `Content-Length` over 1,000,000 bytes get 413 before parsing (chunked bodies are not capped;
+  acceptable on loopback); all `/api/*` responses, including early 400/403/413,
+  carry `Cache-Control: no-store` and `X-Content-Type-Options: nosniff` (#3).
+- `/api/log` re-masks `justification`, `redacted_prompt` and `value_masked` on the server, so raw values typed by a
+  client are not stored (#9). `site`, `violations[].type` and `confidence` are not validated yet: #28.
+
 ## [0.13.1]
 
 ### Fixed

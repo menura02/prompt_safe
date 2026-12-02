@@ -89,13 +89,32 @@ def allowed_hosts() -> set:
     return {f"127.0.0.1:{PORT}", f"localhost:{PORT}"} | extra
 
 
+MAX_BODY_BYTES = 1_000_000
+
+
+def _no_store(request: Request, response):
+    """API responses (incl. decrypted incidents) must not be cached or sniffed; also applied to early rejections."""
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @app.middleware("http")
 async def request_guard(request: Request, call_next):
     if request.headers.get("host", "") not in allowed_hosts():
-        return JSONResponse({"detail": "Invalid host"}, status_code=status.HTTP_400_BAD_REQUEST)
+        return _no_store(request, JSONResponse({"detail": "Invalid host"}, status_code=status.HTTP_400_BAD_REQUEST))
     if request.url.path.startswith("/api/") and request.headers.get(CLIENT_HEADER) != CLIENT_HEADER_VALUE:
-        return JSONResponse({"detail": "Forbidden"}, status_code=status.HTTP_403_FORBIDDEN)
-    return await call_next(request)
+        return _no_store(request, JSONResponse({"detail": "Forbidden"}, status_code=status.HTTP_403_FORBIDDEN))
+    # Only Content-Length is checked; chunked bodies are not capped, which is acceptable on loopback.
+    try:
+        too_large = int(request.headers.get("content-length", "0")) > MAX_BODY_BYTES
+    except ValueError:
+        too_large = False
+    if too_large:
+        # Literal 413: the status.HTTP_413_* constant name differs between Starlette versions.
+        return _no_store(request, JSONResponse({"detail": "Request too large"}, status_code=413))
+    return _no_store(request, await call_next(request))
 
 
 # -----------------------------------------------------------------------------
@@ -279,7 +298,7 @@ async def get_policies():
 
 
 @app.post("/api/analyze", response_model=AnalyzeResponse, tags=["DLP Analysis"])
-async def analyze_prompt_endpoint(payload: AnalyzeRequest):
+def analyze_prompt_endpoint(payload: AnalyzeRequest):
     """
     Analyzes prompt text for sensitive data (TCKN, credit cards, API keys, IBAN, JWT, PEM private keys),
     after Unicode normalization (full-width digits, zero-width characters).
@@ -298,8 +317,16 @@ async def analyze_prompt_endpoint(payload: AnalyzeRequest):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal error")
 
 
+def _scrub(text):
+    """Re-mask client-supplied text: if the analyzer flags it, store its redacted form instead."""
+    if text is None:
+        return None
+    result = analyzer.analyze_prompt(text)
+    return result["redacted_prompt"] if result["blocked"] else text
+
+
 @app.post("/api/log", response_model=IncidentLogResponse, tags=["Audit Logging"])
-async def log_incident_endpoint(payload: IncidentLogRequest):
+def log_incident_endpoint(payload: IncidentLogRequest):
     """
     Persists incident audit log with Fernet field-level encryption for sensitive fields.
     The server records its own timestamp; the client's one is only validated.
@@ -308,11 +335,14 @@ async def log_incident_endpoint(payload: IncidentLogRequest):
     try:
         incident_id = database.log_incident(
             site=payload.site,
-            violations=[v.model_dump(exclude={"context_keywords"}) for v in payload.violations],
+            violations=[
+                {**v.model_dump(exclude={"context_keywords"}), "value_masked": _scrub(v.value_masked)}
+                for v in payload.violations
+            ],
             risk_score=payload.risk_score,
             action=payload.action,
-            justification=payload.justification,
-            redacted_prompt=payload.redacted_prompt,
+            justification=_scrub(payload.justification),
+            redacted_prompt=_scrub(payload.redacted_prompt),
         )
         return IncidentLogResponse(status="ok", incident_id=incident_id)
     except Exception:
@@ -335,7 +365,7 @@ DASHBOARD_HEADERS = {
 @app.get("/dashboard", response_class=HTMLResponse, tags=["Dashboard"])
 async def serve_dashboard(request: Request):
     """
-    Renders the Jinja2 Incident Dashboard with live stats and decrypted audit records.
+    Renders the Jinja2 Incident Dashboard: stats and the latest 100 decrypted records, rendered once per request.
     """
     try:
         stats = database.get_stats()
@@ -371,7 +401,7 @@ async def serve_dashboard(request: Request):
 @app.get("/api/stats", tags=["Dashboard"])
 async def get_dashboard_stats():
     """
-    Returns aggregated audit metrics in JSON format for client-side refresh.
+    Returns aggregated audit metrics in JSON format.
     """
     return database.get_stats()
 

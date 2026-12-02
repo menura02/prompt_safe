@@ -9,7 +9,9 @@ Pipeline:  normalize -> detect on normalized text -> resolve overlaps -> redact 
 2. Detectors (each returns Match objects in normalized coordinates):
    TCKN (checksum), payment cards (Luhn + brand prefix), IBAN (mod-97), and one PATTERNS
    table for API keys, JWTs and PEM private keys.
-3. resolve_overlaps(): earliest, then longest match wins; the rest are dropped.
+3. merge_spans(): overlapping matches are merged into one span covering all of them, so no part of
+   a secret stays visible. Partially overlapping findings all stay in `violations`; a match fully
+   inside another one is not reported separately.
 4. Public contract: analyze_prompt(prompt, site=None) -> dict (see its docstring).
 """
 
@@ -47,9 +49,27 @@ def normalize(text: str) -> Tuple[str, List[int]]:
     return "".join(out), index_map
 
 
+# --------------------------------------------------------------------------- shared digit-group separators
+# Cards and IBAN join digits with a short _SEP run, optionally one line break (with its own _SEP run)
+# in the middle. Every gap is bounded (<= 8 chars) and never contains a digit.
+# TCKN uses the narrow _SEP1 (one char, no tab, no double space): its checksum passes ~1 in 100 random
+# numbers, so a wide gap would flag pasted spreadsheets (TSV, double-space tables). Known, accepted miss.
+_SEP = r"[ .\-_/\t\u2010-\u2015]{0,3}"  # space . - _ / tab, hyphen/dash variants (no comma: number lists)
+_SEP1 = r"[ .\-_/\u2010-\u2015]?"
+_GAP_ML = rf"{_SEP}(?:\r?\n{_SEP})?"
+
+
+def _digits_re(n: int, sep: str = _SEP) -> str:
+    r"""Pattern part for n more digits, each preceded by a gap (the first digit is written separately).
+
+    Example: _digits_re(2) matches " 4\n 6" after a first digit (a space, a line break, a space)."""
+    gap = rf"{sep}(?:\r?\n{sep})?"
+    return rf"(?:{gap}[0-9]){{{n}}}"
+
+
 # --------------------------------------------------------------------------- TCKN
-# Overlapping candidates are tried too (zero-width lookahead scan); single separator between digits.
-_TCKN_RE = re.compile(r"(?<![0-9])(?=([1-9](?:[ .\-]?[0-9]){10})(?![0-9]))")
+# Overlapping candidates are tried too (zero-width lookahead scan).
+_TCKN_RE = re.compile(rf"(?<![0-9])(?=([1-9]{_digits_re(10, _SEP1)})(?![0-9]))")
 
 
 def tckn_checksum_ok(d: str) -> bool:
@@ -62,19 +82,23 @@ def tckn_checksum_ok(d: str) -> bool:
 
 def find_tckn(text: str) -> List[Match]:
     found = []
+    runs = None
     for m in _TCKN_RE.finditer(text):
         raw = m.group(1)
+        if "\n" in raw:  # a TCKN broken across lines must be a whole digit run, else list rows would fuse
+            runs = runs if runs is not None else {r.span() for r in _CARD_RUN_ML_RE.finditer(text)}
+            if m.span(1) not in runs:
+                continue
         digits = re.sub(r"\D", "", raw)
         if tckn_checksum_ok(digits):
-            found.append(Match(m.start(1), m.end(1), "TCKN", "[GİZLİ_TCKN]", f"{digits[:3]}***{digits[7:]}"))
+            found.append(Match(m.start(1), m.end(1), "TCKN", "[GİZLİ_TCKN]", f"{'*' * 9}{digits[9:]}"))
     return found
 
 
 # --------------------------------------------------------------------------- payment cards
 # A run of digits joined by short separators; the _ML variant also allows one line break.
-_SEP = r"[ .\-_/\t\u2010-\u2015]{0,3}"  # space . - _ / tab, hyphen/dash variants (no comma: number lists)
 _CARD_RUN_RE = re.compile(rf"[0-9](?:{_SEP}[0-9])*")
-_CARD_RUN_ML_RE = re.compile(rf"[0-9](?:{_SEP}(?:\r?\n{_SEP})?[0-9])*")
+_CARD_RUN_ML_RE = re.compile(rf"[0-9](?:{_GAP_ML}[0-9])*")
 _CARD_CONTEXT = ["kart", "card", "visa", "master", "amex", "cvv", "cvc",
                  "expiry", "son kullanma", "kredi", "banka", "numaram", "hesap"]
 
@@ -166,7 +190,8 @@ def find_cards(text: str) -> List[Match]:
 
 
 # --------------------------------------------------------------------------- IBAN (TR)
-_IBAN_RE = re.compile(r"(?<![A-Za-z0-9])[Tt][Rr]\d{2}(?:[ -]?\d{4}){5}[ -]?\d{2}(?![0-9])")
+# "TR" + 24 digits (2 check + 22 BBAN); same gap rules as cards, also between "TR" and the digits.
+_IBAN_RE = re.compile(rf"(?<![A-Za-z0-9])[Tt][Rr]{_digits_re(24)}(?![0-9])")
 
 
 def iban_mod97_ok(iban: str) -> bool:
@@ -178,7 +203,7 @@ def iban_mod97_ok(iban: str) -> bool:
 def find_ibans(text: str) -> List[Match]:
     found = []
     for m in _IBAN_RE.finditer(text):
-        iban = re.sub(r"[ -]", "", m.group()).upper()
+        iban = re.sub(r"[^0-9A-Za-z]", "", m.group()).upper()
         if iban_mod97_ok(iban):
             found.append(Match(m.start(), m.end(), "IBAN", "[GİZLİ_IBAN]", f"{iban[:4]}****{iban[-2:]}"))
     return found
@@ -222,7 +247,11 @@ def _mask_secret(kind: str, raw: str) -> str:
 
 _PEM_BEGIN_RE = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")
 _PEM_END_RE = re.compile(r"-----END [A-Z ]*PRIVATE KEY-----")
-_PEM_BODY_RE = re.compile(r"(?:\r?\n[A-Za-z0-9+/]{8,}={0,2}[ \t]*)*")  # END missing: base64 lines after BEGIN
+# END missing: base64 chunks after BEGIN. A chunk may follow a real or literal-backslash "\n" line break,
+# spaces or tabs (indent, blank lines, space-separated). The match is linear because every separator starts
+# with a character a chunk cannot contain (newline, backslash, space, tab), so each chunk boundary has
+# exactly one possible place and the regex never has to retry a different split.
+_PEM_BODY_RE = re.compile(r"(?:(?:\r?\n|(?:\\r)?\\n|[ \t])+[A-Za-z0-9+/]{8,}={0,2})*")
 
 
 def find_pem(text: str) -> List[Match]:
@@ -250,15 +279,21 @@ def find_secrets(text: str) -> List[Match]:
 
 
 # --------------------------------------------------------------------------- orchestration
-def resolve_overlaps(matches: List[Match]) -> List[Match]:
-    """Earliest start wins, longer wins on ties; overlapping losers are dropped."""
-    kept: List[Match] = []
-    last_end = 0
+def merge_spans(matches: List[Match]) -> Tuple[List[Match], List[List[Any]]]:
+    """Return (findings, spans). Matches are sorted by start, longest first. A match that overlaps the last
+    span extends it; a match fully inside it (e.g. a card-like digit run inside an API key) is not a separate
+    finding. A merged span keeps the first match's placeholder."""
+    findings: List[Match] = []
+    spans: List[List[Any]] = []  # [start, end, placeholder]
     for m in sorted(matches, key=lambda x: (x.start, -x.end)):
-        if m.start >= last_end:
-            kept.append(m)
-            last_end = m.end
-    return kept
+        if spans and m.end <= spans[-1][1]:
+            continue
+        findings.append(m)
+        if spans and m.start < spans[-1][1]:
+            spans[-1][1] = m.end  # partial overlap: extend the last span
+        else:
+            spans.append([m.start, m.end, m.placeholder])
+    return findings, spans
 
 
 def analyze_prompt(prompt: str, site: Optional[str] = None) -> Dict[str, Any]:
@@ -274,15 +309,15 @@ def analyze_prompt(prompt: str, site: Optional[str] = None) -> Dict[str, Any]:
         return clean
 
     text, index_map = normalize(prompt)
-    matches = resolve_overlaps(find_tckn(text) + find_cards(text) + find_ibans(text) + find_secrets(text))
+    matches, spans = merge_spans(find_tckn(text) + find_cards(text) + find_ibans(text) + find_secrets(text))
     if not matches:
         return clean
 
     # Redact on the ORIGINAL prompt: map normalized spans back through index_map.
     parts, pos = [], 0
-    for m in matches:
-        start, end = index_map[m.start], index_map[m.end - 1] + 1
-        parts += [prompt[pos:start], m.placeholder]
+    for a, b, placeholder in spans:
+        start, end = index_map[a], index_map[b - 1] + 1
+        parts += [prompt[pos:start], placeholder]
         pos = end
     parts.append(prompt[pos:])
 
