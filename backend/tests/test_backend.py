@@ -93,7 +93,7 @@ class TestDatabaseAuditStore:
         
         inc_id = database.log_incident(
             site="chatgpt.com",
-            violations=[{"type": "TCKN", "value_masked": "100***0146", "confidence": "HIGH"}],
+            violations=[{"type": "TCKN", "value_masked": "*********46", "confidence": "HIGH"}],
             risk_score=0.85,
             action="JUSTIFIED",
             justification=secret_justification,
@@ -223,7 +223,7 @@ class TestFastAPIServerEndpoints:
         log_payload = {
             "site": "chatgpt.com",
             "original_prompt": "Test original prompt with sensitive data",
-            "violations": [{"type": "TCKN", "value_masked": "100***0146", "confidence": "HIGH"}],
+            "violations": [{"type": "TCKN", "value_masked": "*********46", "confidence": "HIGH"}],
             "risk_score": 0.85,
             "action": "REDACTED",
             "redacted_prompt": "Test original prompt with [GİZLİ_TCKN]",
