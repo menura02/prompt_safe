@@ -145,7 +145,7 @@ function justify(page, reason = JUSTIFICATION) {
     assert.ok(editor);
   });
 
-  await test('A generic contenteditable is not mistaken for the prompt editor', async () => {
+  await test('A generic contenteditable is not mistaken for the prompt editor: it is held back by the fail-closed modal, not analyzed', async () => {
     for (const [site, build] of [
       ['claude', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })],
       ['gemini', (p) => p.el('div', { attrs: { contenteditable: 'true' }, text: 'note 12345678901' })],
@@ -153,7 +153,9 @@ function justify(page, reason = JUSTIFICATION) {
     ]) {
       const p = openSite(site, handlers(BLOCK));
       const other = build(p);
-      assert.strictEqual(p.key(other).defaultPrevented, false, `${site}: stray editable must not be intercepted`);
+      assert.strictEqual(p.key(other).defaultPrevented, true, `${site}: stray editable must be held back`);
+      assert.ok(p.modal().innerHTML.includes('Editör tanınamadı'), `${site}: fail-closed modal expected`);
+      assert.strictEqual(p.ofType('CHECK_PROMPT').length, 0, `${site}: stray text must not be sent to analysis`);
     }
   });
 
