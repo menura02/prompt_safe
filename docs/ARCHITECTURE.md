@@ -1,4 +1,4 @@
-# Project: PromptSafe (Shadow AI DLP PoC v0.14.0)
+# Project: PromptSafe (Shadow AI DLP PoC v0.14.1)
 
 ## Architecture
 Browser-based Shadow AI DLP extension with local FastAPI detection backend and Fernet-encrypted (AES-128-CBC + HMAC-SHA256) SQLite audit logging. Proof of concept: the audit log has no tamper-proofing or immutability guarantee (see README, Known Limitations).

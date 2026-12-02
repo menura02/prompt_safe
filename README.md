@@ -1,4 +1,4 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.14.0)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.14.1)
 
 [![CI](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml/badge.svg)](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -11,7 +11,7 @@
 
 The solution couples a lightweight **Google Chrome Extension (Manifest V3)** with a high-performance **Python FastAPI Backend**, **DLP Detection Engine**, and a **Fernet-encrypted (AES-128-CBC + HMAC-SHA256) SQLite Audit Store & Incident Dashboard**.
 
-### At a glance (v0.14.0)
+### At a glance (v0.14.1)
 
 | | |
 |---|---|
@@ -314,7 +314,7 @@ promptsafe/
      ```bash
      curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
      ```
-   - Expected response: `{"status":"ok","version":"0.14.0"}`
+   - Expected response: `{"status":"ok","version":"0.14.1"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -329,7 +329,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.14.0`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.14.1`.
 
 ---
 
@@ -508,7 +508,7 @@ python eval/run_eval.py --dataset eval/holdout.jsonl         # holdout v1
 python eval/run_eval.py --dataset eval/holdout_v2.jsonl      # blind holdout v2
 ```
 
-Per category, v0.14.0:
+Per category, v0.14.0 (v0.14.1 has the same detection code):
 
 | Category | Internal set (TP / FP / FN) | Holdout v2 (TP / FP / FN) | Holdout v2 precision / recall |
 |---|---|---|---|

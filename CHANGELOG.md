@@ -4,6 +4,27 @@ All notable changes to PromptSafe are documented here. The project follows
 [Semantic Versioning](https://semver.org/). It is a proof of concept and stays
 on 0.x: minor bumps may contain breaking changes.
 
+## [0.14.1]
+
+Documentation release. Detection and API behaviour are the same as 0.14.0.
+
+### Added
+- README "At a glance" table, per-category eval tables, per-file test counts, API limits table and fail-closed notice table (#31).
+- `docs/ARCHITECTURE.md`: limits and timeouts table, file sizes, test and eval-set counts (#31).
+- `docs/MANUAL_TEST.md`: rows for the Turkish Claude label, an unknown editor, a too-long prompt and a backend rejection; the Gemini send-button row is marked to run first (#31).
+
+### Changed
+- Known limitations and threat model describe 0.14.0 behaviour: fail-closed on unknown editors, `/api/log` re-masking,
+  key-file exposure limited to Windows, measured worst-case timings and false-positive rates (#31).
+- The end-to-end sequence diagram logs before sending and shows the fail-closed branch (#19).
+
+### Fixed
+- The README listed `11111111110` as an invalid TCKN sample; it is checksum-valid. The sample is now `11111111111` (#31).
+- The README API key pattern column now matches `analyzer.py` (#31).
+- `CHECK_PROMPT` and `LOG_INCIDENT` message shapes in `docs/ARCHITECTURE.md` match the code (#31).
+- Dashboard subtitle no longer says "Real-time", and two `main.py` docstrings no longer claim live refresh (#19).
+- MANUAL_TEST X1 has the "Kapat" step (#19).
+
 ## [0.14.0]
 
 ### Added
