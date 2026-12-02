@@ -317,8 +317,16 @@ def analyze_prompt_endpoint(payload: AnalyzeRequest):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal error")
 
 
+def _scrub(text):
+    """Re-mask client-supplied text: if the analyzer flags it, store its redacted form instead."""
+    if text is None:
+        return None
+    result = analyzer.analyze_prompt(text)
+    return result["redacted_prompt"] if result["blocked"] else text
+
+
 @app.post("/api/log", response_model=IncidentLogResponse, tags=["Audit Logging"])
-async def log_incident_endpoint(payload: IncidentLogRequest):
+def log_incident_endpoint(payload: IncidentLogRequest):
     """
     Persists incident audit log with Fernet field-level encryption for sensitive fields.
     The server records its own timestamp; the client's one is only validated.
@@ -327,11 +335,14 @@ async def log_incident_endpoint(payload: IncidentLogRequest):
     try:
         incident_id = database.log_incident(
             site=payload.site,
-            violations=[v.model_dump(exclude={"context_keywords"}) for v in payload.violations],
+            violations=[
+                {**v.model_dump(exclude={"context_keywords"}), "value_masked": _scrub(v.value_masked)}
+                for v in payload.violations
+            ],
             risk_score=payload.risk_score,
             action=payload.action,
-            justification=payload.justification,
-            redacted_prompt=payload.redacted_prompt,
+            justification=_scrub(payload.justification),
+            redacted_prompt=_scrub(payload.redacted_prompt),
         )
         return IncidentLogResponse(status="ok", incident_id=incident_id)
     except Exception:
