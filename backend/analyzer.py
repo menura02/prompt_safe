@@ -50,22 +50,26 @@ def normalize(text: str) -> Tuple[str, List[int]]:
 
 
 # --------------------------------------------------------------------------- shared digit-group separators
-# Cards, TCKN and IBAN all join digits with the same gap: a short _SEP run, optionally one line break
-# (with its own _SEP run) in the middle. Every gap is bounded (<= 8 chars) and never contains a digit.
+# Cards and IBAN join digits with a short _SEP run, optionally one line break (with its own _SEP run)
+# in the middle. Every gap is bounded (<= 8 chars) and never contains a digit.
+# TCKN uses the narrow _SEP1 (one char, no tab, no double space): its checksum passes ~1 in 100 random
+# numbers, so a wide gap would flag pasted spreadsheets (TSV, double-space tables). Known, accepted miss.
 _SEP = r"[ .\-_/\t\u2010-\u2015]{0,3}"  # space . - _ / tab, hyphen/dash variants (no comma: number lists)
+_SEP1 = r"[ .\-_/\u2010-\u2015]?"
 _GAP_ML = rf"{_SEP}(?:\r?\n{_SEP})?"
 
 
-def _digits_re(n: int) -> str:
+def _digits_re(n: int, sep: str = _SEP) -> str:
     r"""Pattern part for n more digits, each preceded by a gap (the first digit is written separately).
 
     Example: _digits_re(2) matches " 4\n 6" after a first digit (a space, a line break, a space)."""
-    return rf"(?:{_GAP_ML}[0-9]){{{n}}}"
+    gap = rf"{sep}(?:\r?\n{sep})?"
+    return rf"(?:{gap}[0-9]){{{n}}}"
 
 
 # --------------------------------------------------------------------------- TCKN
 # Overlapping candidates are tried too (zero-width lookahead scan).
-_TCKN_RE = re.compile(rf"(?<![0-9])(?=([1-9]{_digits_re(10)})(?![0-9]))")
+_TCKN_RE = re.compile(rf"(?<![0-9])(?=([1-9]{_digits_re(10, _SEP1)})(?![0-9]))")
 
 
 def tckn_checksum_ok(d: str) -> bool:
