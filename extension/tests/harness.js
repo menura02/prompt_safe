@@ -162,6 +162,11 @@ function createPage(hostname) {
     contains(target) { return target === this || this.children.some((c) => c.contains(target)); }
     addEventListener(type, fn) { (this.local.bubble[type] = this.local.bubble[type] || []).push(fn); }
     querySelector(selector) { return find(this, (el) => matches(el, selector)); }
+    // Like Element.closest: this element or the nearest ancestor matching the selector.
+    closest(selector) {
+      for (let el = this; el; el = el.parentNode) if (matches(el, selector)) return el;
+      return null;
+    }
     dispatchEvent(event) {
       event.target = event.target || this;
       for (const phase of [listeners.windowCapture, listeners.capture, this.local.bubble, listeners.bubble]) {
@@ -238,8 +243,9 @@ function createPage(hostname) {
  * Runs content.js on `hostname`. `handlers` maps message type to a function(message) that
  * returns the (possibly async) response; unhandled types get no response (undefined).
  */
-function loadContent(hostname, handlers = {}, { body = true } = {}) {
+function loadContent(hostname, handlers = {}, { body = true, beforeLoad = null } = {}) {
   const page = createPage(hostname);
+  if (beforeLoad) beforeLoad(page); // the host page's own scripts, which ran before ours
   if (!body) page.document.body = null; // document_start: <body> does not exist yet
   const sent = [];
   const sandbox = {
@@ -299,9 +305,9 @@ function typeText(editor, text) {
 }
 
 /** A composer (editor + send button inside a form/fieldset) laid out like the real site. */
-function openSite(site, handlers, text = 'Gizli 12345678901') {
+function openSite(site, handlers, text = 'Gizli 12345678901', loadOptions = {}) {
   const host = { chatgpt: 'chatgpt.com', claude: 'claude.ai', gemini: 'gemini.google.com' }[site];
-  const page = loadContent(host, handlers);
+  const page = loadContent(host, handlers, loadOptions);
   const box = page.el(site === 'claude' ? 'fieldset' : 'form');
   const editor =
     site === 'chatgpt'
