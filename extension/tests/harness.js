@@ -53,6 +53,7 @@ class MockEvent {
 
 const unescapeHtml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#039;/g, "'").replace(/&amp;/g, '&');
 
+// Note: the mock's `i` flag lowercases non-ASCII letters too, but CSS `i` only ignores ASCII case.
 // Matches one compound selector: tag, #id, .class, [attr], [attr="v"], [attr*="v"], optional " i" flag.
 function matches(el, selector) {
   const tag = selector.match(/^[a-z0-9]*/i)[0];

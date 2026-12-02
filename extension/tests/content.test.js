@@ -137,11 +137,19 @@ function justify(page, reason = JUSTIFICATION) {
 
     const send = p.el('button', { attrs: { 'aria-label': 'Send message' }, parent: form });
     assert.strictEqual(p.click(iconOnly).defaultPrevented, false);
-    // (a click on sidebarSend itself is held back since #17: see the fail-closed tests)
     assert.strictEqual(p.click(send).defaultPrevented, true);
     await settle();
     assert.strictEqual(p.ofType('CHECK_PROMPT')[0].prompt, 'Gizli 12345678901');
     assert.ok(editor);
+
+    // A sidebar button that matches a send selector is held back (fail-closed since #17).
+    // Fresh page: `busy` stays set while the first page's modal is open.
+    const q = loadContent('claude.ai', handlers(BLOCK));
+    const qSend = q.el('button', { attrs: { 'aria-label': 'Send message' }, parent: q.el('aside') });
+    q.el('div', { cls: 'ProseMirror', attrs: { contenteditable: 'true' }, text: 'Gizli 12345678901', parent: q.el('fieldset') });
+    assert.strictEqual(q.click(qSend).defaultPrevented, true);
+    assert.ok(q.modal().innerHTML.includes('Editör tanınamadı'));
+    assert.strictEqual(q.ofType('CHECK_PROMPT').length, 0);
   });
 
   await test('A generic contenteditable is not mistaken for the prompt editor: it is held back by the fail-closed modal, not analyzed', async () => {

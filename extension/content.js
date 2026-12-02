@@ -427,7 +427,8 @@
   // Text areas and rich editors count; plain <input> fields (search boxes etc.) do not.
   const isTextEditor = (t) => !!t && (t.tagName === 'TEXTAREA' || t.isContentEditable === true);
 
-  // True if the click landed on (or inside) a send button of any known site.
+  // True if the click landed on (or inside) a send button of any known site. The union of all
+  // sites is used on purpose: a send button we cannot tie to the editor must fail closed.
   const isSendButtonClick = (t) =>
     !!t && typeof t.closest === 'function' && SITES.some((s) => s.sendButton.some((sel) => t.closest(sel)));
 
