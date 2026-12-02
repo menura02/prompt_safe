@@ -4,7 +4,7 @@
  * Any backend failure (error, timeout, bad JSON) is reported as a fail-closed BLOCK.
  */
 
-const API_BASE_URL = 'http://localhost:8000';
+const API_BASE_URL = 'http://127.0.0.1:8000';
 const TIMEOUT_MS = 5000;
 
 const FAIL_CLOSED = {
@@ -16,10 +16,21 @@ const FAIL_CLOSED = {
     { type: 'SERVICE_UNAVAILABLE', value_masked: 'Backend Offline', confidence: 'HIGH', context_keywords: [] }
   ],
   redacted_prompt: null,
-  error: 'Yerel DLP analiz servisi (localhost:8000) çevrimdışı. Fail-closed politikası gereği gönderim engellendi.'
+  error: 'Yerel DLP analiz servisi (127.0.0.1:8000) çevrimdışı. Fail-closed politikası gereği gönderim engellendi.'
 };
 
-/** POSTs JSON to the backend; rejects on HTTP errors and after TIMEOUT_MS. */
+// The backend answered but refused the prompt (too large / invalid): not an outage.
+const REJECTED = {
+  action: 'BLOCK',
+  blocked: true,
+  reason: 'REJECTED',
+  risk_score: 1.0,
+  violations: [],
+  redacted_prompt: null,
+  error: 'Prompt analiz servisi tarafından reddedildi (Fail-closed).'
+};
+
+/** POSTs JSON to the backend; rejects on HTTP errors (err.status set) and after TIMEOUT_MS. */
 async function post(path, body) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -30,7 +41,7 @@ async function post(path, body) {
       body: JSON.stringify(body),
       signal: controller.signal
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}: ${res.statusText}`);
+    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}: ${res.statusText}`), { status: res.status });
     return await res.json();
   } finally {
     clearTimeout(timer);
@@ -56,6 +67,10 @@ async function checkPrompt(request, sender) {
       }
     };
   } catch (err) {
+    if (err.status === 413 || err.status === 422) {
+      console.error('[PromptSafe] DLP backend rejected the prompt, failing closed:', err);
+      return { success: false, data: REJECTED };
+    }
     console.error('[PromptSafe] DLP backend unreachable, failing closed:', err);
     return { success: false, data: FAIL_CLOSED };
   }
