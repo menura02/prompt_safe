@@ -33,6 +33,8 @@ The solution couples a lightweight **Google Chrome Extension (Manifest V3)** wit
 10. [Automated Test Suite & Verification](#-automated-test-suite--verification)
 11. [Compliance Notes](#-compliance-notes-poc)
 12. [Known Limitations / Bilinen Sınırlar](#-known-limitations--bilinen-sınırlar)
+    - [Threat model](#threat-model)
+    - [Manual browser test checklist](docs/MANUAL_TEST.md)
 
 ---
 
@@ -61,9 +63,6 @@ graph TB
 
     BG -- "POST /api/analyze" --> API
     BG -- "POST /api/log" --> API
-    BG -- "GET /api/health" --> API
-    BG -- "GET /api/policies" --> API
-    BG -. "GET /dashboard" .-> API
 
     style CS fill:#e8f4fd,stroke:#2196F3
     style BG fill:#e8f4fd,stroke:#2196F3
@@ -73,6 +72,8 @@ graph TB
     style ENC fill:#fce4ec,stroke:#E91E63
     style DASH fill:#e8f5e9,stroke:#4CAF50
 ```
+
+The extension only calls `/api/analyze` and `/api/log`. `/api/health` and `/api/policies` are not used by the extension, and `/dashboard` is opened by hand in a browser.
 
 ### End-to-End Flow
 
@@ -189,6 +190,7 @@ promptsafe/
 ├── .github/workflows/ci.yml        # CI: pytest (3.12, 3.13), eval gates, extension tests
 ├── docs/
 │   ├── ARCHITECTURE.md             # Interface contracts, feature inventory & milestones
+│   ├── MANUAL_TEST.md              # Manual browser test checklist (UNVERIFIED, not yet run)
 │   └── design/
 │       └── implementation_plan.md  # Original technical specification & design document
 ├── CHANGELOG.md                    # Release notes
@@ -331,45 +333,44 @@ When the prompt above is submitted (via <kbd>Enter</kbd> or clicking the **Send*
 
 ![PromptSafe Security Modal](https://img.shields.io/badge/UI-Shadow%20DOM%20Modal-red)
 
-The user is presented with the detected violation summary and three action choices:
+The modal lists each finding with its masked value and offers three actions. The sketch below is illustrative (masked values and layout are simplified), not a screenshot:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
-│ 🛡️ Güvenlik Uyarısı: Hassas Veri İhlali Tespit Edildi       │
+│ 🛡️ Güvenlik Uyarısı (DLP)                  [Kritik Risk: %95]│
 ├─────────────────────────────────────────────────────────────┤
-│ Tespit Edilen İhlaller:                                     │
-│  • [TCKN] 100***0146 (Güven: YÜKSEK)                        │
-│  • [KREDİ KARTI] 4532 **** **** 0366 (Güven: YÜKSEK)         │
-│  • [API KEY] sk-proj-***xxxx (Güven: YÜKSEK)                │
+│  • T.C. Kimlik No          100***0146                       │
+│  • Kredi Kartı             (masked card value)              │
+│  • API Anahtarı / Token    (masked key value)               │
 │                                                             │
-│ Risk Puanı: 0.95 / 1.00 (YÜKSEK RİSK)                       │
+│ Maskelenmiş Metin Önizlemesi: (redacted prompt)             │
 ├─────────────────────────────────────────────────────────────┤
 │ [ İptal ]      [ Gerekçe ile Gönder ]    [ Maskele ve Gönder ]│
 └─────────────────────────────────────────────────────────────┘
 ```
 
 ### Action 1: Maskele ve Gönder (Redact & Send)
-1. User clicks **"Maskele ve Gönder" (Green Button)**.
-2. The extension replaces the input field text with sanitized placeholders:
+1. User clicks **"Maskele ve Gönder" (Green Button)**. The button is shown only when the backend returned a redacted prompt.
+2. The extension logs the incident first; if the audit log cannot be written, nothing is sent and the modal shows an error. Otherwise the extension replaces the input field text with sanitized placeholders:
    ```text
    Merhaba, müşteri bilgilerini kontrol edebilir misin?
    TCKN: [GİZLİ_TCKN]
    Kredi kart numarası: [GİZLİ_KART]
    API erişimi için şu anahtarı kullan: [GİZLİ_ANAHTAR]
    ```
-3. The sanitized prompt is dispatched to the LLM.
+3. The extension then triggers the site's own send (button click, or Enter if no button is found), but only if the editor still holds the redacted text.
 4. An audit incident with action `REDACTED` is encrypted and saved to the audit database.
 
 ### Action 2: Gerekçe ile Gönder (Justify & Send)
 1. User clicks **"Gerekçe ile Gönder" (Orange Button)**.
-2. A justification textarea expands requiring a minimum of **10 characters** explanation (e.g., *"Finans denetimi için yönetim onaylı test"*).
-3. Once submitted, the original prompt is released to the LLM.
+2. A justification textarea expands and the button becomes **"Onayla ve Gönder"**. A minimum of **10 characters** is required (e.g., *"Finans denetimi için yönetim onaylı test"*).
+3. The incident is logged first (same rule as above). Then the original prompt is released to the LLM.
 4. An audit incident with action `JUSTIFIED` and the encrypted business justification is persisted for compliance review.
 
 ### Action 3: İptal (Cancel)
 1. User clicks **"İptal" (Gray Button)**.
 2. The modal dismisses immediately and the submission is halted without altering the prompt.
-3. An audit record with action `CANCELLED` is logged.
+3. An audit record with action `CANCELLED` is requested; if that request fails, nothing changes and nothing is sent.
 
 ---
 
@@ -386,9 +387,11 @@ To verify that the system securely protects data even during server downtime or 
 3. **Verify Fail-Closed Block**:
    - The submission is immediately intercepted.
    - An offline warning modal appears:
-     > **"DLP Servisi Ulaşılamıyor (Fail-Closed Güvenlik Modu)"**
-     > *Yerel analiz servisine bağlanılamadığı için veri güvenliği gereği gönderim durduruldu.*
-   - **No bypass or send buttons** are available, preventing uninspected data leakage.
+     > **"⛔ DLP Servis Bağlantı Hatası (Fail-Closed)"**
+     > *Yerel DLP analiz servisine (`http://localhost:8000`) erişilemedi. ... prompt gönderimi engellenmiştir.*
+   - The only button is **"Kapat"** (close). There is no bypass or send button.
+   - The extension waits at most 5 seconds for the backend before treating it as offline.
+   - This flow is covered by simulated-DOM tests only; see [docs/MANUAL_TEST.md](docs/MANUAL_TEST.md) for the checks that still need a real browser.
 4. **Restore Service**:
    - Restart the backend (`uvicorn main:app --port 8000`), and normal operation resumes instantly.
 
@@ -399,12 +402,20 @@ To verify that the system securely protects data even during server downtime or 
 Open **[http://localhost:8000/dashboard](http://localhost:8000/dashboard)** in your browser to access the Incident Response & Audit Console:
 
 ### Key Features:
-- **Real-Time KPI Counters**:
+- **KPI counters (server-rendered snapshot)**:
   - Total Incidents, Today's Incidents, Action Breakdown (`BLOCKED`, `REDACTED`, `JUSTIFIED`, `CANCELLED`).
-- **Interactive Audit Incident Table**:
-  - Chronological view of all intercepted events with timestamps, target AI platform, detected categories, and risk scores.
+  - The page is rendered on the server when it loads and does **not** update itself. Use the Refresh button (a full page reload) to see new incidents.
+  - "Today" is counted in **UTC** (the server stores UTC timestamps), so it can differ from your local date.
+  - The current extension logs `REDACTED`, `JUSTIFIED` and `CANCELLED`; it never sends `BLOCKED`, so that counter stays at zero unless something else posts it.
+- **Audit Incident Table**:
+  - Shows only the **latest 100 incidents**, newest first. Older incidents stay in the database but are not listed on this page. The counters count all incidents.
+  - Columns: ID, timestamp (UTC), site, violation types, risk score, action, redacted prompt, justification. Search and the action/site filters run in the browser over those 100 rows.
+  - `GET /api/incidents?limit=&offset=` (max 500 per call) returns older records as JSON, but it needs the `X-PromptSafe-Client` header.
 - **Forensic Modal & On-The-Fly Decryption**:
-  - Clicking any incident row opens the forensic inspector modal, displaying the redacted prompt and the business justification.
+  - The **Inspect** button on a row opens the forensic modal with the redacted prompt, the business justification and the raw incident JSON. Fields are decrypted when read.
+- **No client header or login for `/dashboard`**:
+  - Unlike `/api/*`, `/dashboard` does not require the `X-PromptSafe-Client` header, so you can open it in a normal browser tab. This is by design. It still enforces the Host allowlist.
+  - It serves **decrypted** history and has no authentication. Anyone who can reach `127.0.0.1:8000` on this machine can read it (see [Threat model](#threat-model)).
 
 ---
 
@@ -495,10 +506,19 @@ PromptSafe is a proof of concept and carries no compliance certification. The po
 - Detection is regex + checksum based (TCKN, Luhn, key patterns); there is no context understanding or ML/NER, so both false negatives and false positives occur.
 - File attachments, drag-and-drop, long pastes that the site converts to an attachment, and the message-edit flow are **not inspected**.
 - Site DOM selectors can break when ChatGPT, Claude or Gemini change their UI. If no selector matches, the page works normally and nothing is inspected (fail-open at the DOM level; fail-closed applies once a prompt is captured). Claude's send button is matched by its English `aria-label`, so a localized UI may let mouse clicks through (Enter is still captured).
-- The redaction path is tested against a simulated DOM; it has not yet been verified by hand in every site's real editor.
+- The extension has only been tested against a simulated DOM. Interception, redaction and the modal have not been verified in a real browser on ChatGPT, Claude or Gemini; the checklist is in [docs/MANUAL_TEST.md](docs/MANUAL_TEST.md) and has not been run.
 - Other processes on the local machine can reach the `localhost` API (local malware is outside the threat model).
 - The encryption key lives on the same machine as the database, so an attacker with access to the host can decrypt the audit data.
 - The extension can be disabled or removed by the user; enforcement would require mandatory installation via enterprise browser policy.
+
+### Threat model
+
+PromptSafe is meant to catch **accidental** pasting of sensitive data by a user on one machine. It is not a defense against a determined user or against other software on the same machine. Limits that follow from the current code:
+
+- **Key file next to the database, weak permissions on Windows.** The key is created at `backend/.encryption_key` and the database at `backend/promptsafe.db` (both paths can be changed with `PROMPTSAFE_KEY_FILE` and `PROMPT_GUARD_DB_PATH`). The key file is created with mode `0o600`, which restricts it to the owner on macOS/Linux. On Windows Python does not apply POSIX permissions (only the read-only flag is affected), so the file gets the folder's normal access rules. Anyone who can read the `backend/` folder can read both files and decrypt the audit data.
+- **No login on the dashboard.** `/dashboard` returns decrypted redacted prompts and justifications to any local client that passes the Host check (no client header needed). `/api/*` is protected only by the custom header, which any local process can send.
+- **Numeric tables can cause false positives.** Detection is checksum based: a random 11-digit number passes the TCKN check about 1 time in 100, and a random digit run passes Luhn about 1 time in 10 (before the card brand/length checks). Spreadsheets, ID lists or numeric tables pasted into a prompt can therefore be flagged and masked. Any finding blocks, so a false positive costs the user a "Gerekçe ile Gönder" or a masked prompt.
+- **`/api/log` records are self-reported.** The server stores what the local client sends. It does not check that a prompt was analyzed, that the action matches what really happened, or that `redacted_prompt` is actually redacted. A local process that sends the header can add false records, and a disabled or removed extension leaves no record at all. The audit log is evidence of what the extension reported, nothing more.
 
 ### Production'a giderken (Path to Production)
 - Store the encryption key in an OS keystore or KMS instead of next to the DB.
