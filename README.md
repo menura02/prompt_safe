@@ -1,4 +1,4 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.13.1)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.14.0)
 
 [![CI](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml/badge.svg)](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -205,7 +205,7 @@ promptsafe/
 ## 🚀 Installation & Setup
 
 ### Prerequisites
-- **Python 3.12+** (tested on 3.12, 3.13, 3.14)
+- **Python 3.12+** (CI runs 3.12 and 3.13)
 - **Node.js 18+** (For executing extension unit tests)
 - **Google Chrome** or any Chromium-based browser (Edge, Brave, Arc)
 
@@ -261,7 +261,7 @@ promptsafe/
      ```bash
      curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
      ```
-   - Expected response: `{"status":"ok","version":"0.13.1"}`
+   - Expected response: `{"status":"ok","version":"0.14.0"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -276,7 +276,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.13.1`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.14.0`.
 
 ---
 
@@ -388,7 +388,7 @@ To verify that the system securely protects data even during server downtime or 
    - The submission is immediately intercepted.
    - An offline warning modal appears:
      > **"⛔ DLP Servis Bağlantı Hatası (Fail-Closed)"**
-     > *Yerel DLP analiz servisine (`http://localhost:8000`) erişilemedi. ... prompt gönderimi engellenmiştir.*
+     > *Yerel DLP analiz servisine (`http://127.0.0.1:8000`) erişilemedi. ... prompt gönderimi engellenmiştir.*
    - The only button is **"Kapat"** (close). There is no bypass or send button.
    - The extension waits at most 5 seconds for the backend before treating it as offline.
    - This flow is covered by simulated-DOM tests only; see [docs/MANUAL_TEST.md](docs/MANUAL_TEST.md) for the checks that still need a real browser.
@@ -429,25 +429,32 @@ Two fully synthetic, labeled datasets are used. Each prompt lists the categories
 compares that set with what the analyzer reports and computes precision / recall per category.
 
 - `eval/dataset.jsonl` (154 prompts: positives, hard negatives such as phone / order / invoice numbers, evasion attempts). Written by the same developer as the analyzer, so it is a regression set, not an unbiased score.
-- `eval/holdout.jsonl` (94 prompts) was written by a separate tester **without access to the analyzer or the first dataset** and frozen afterwards. Its misses are documented, not tuned away. This is the number to quote.
+- `eval/holdout.jsonl` (94 prompts, holdout v1) was written by a separate tester **without access to the analyzer or the first dataset** and frozen afterwards. Some of its rows were seen during code review, so it is **no longer fully blind**.
+- `eval/holdout_v2.jsonl` (107 prompts, blind holdout v2) was written in the v0.14.0 cycle by a QA engineer who did not read the analyzer, `eval/` or the backend tests. It is frozen and the analyzer is not tuned against it. **This is the number to quote.** Baseline details: [eval/HOLDOUT_V2_RESULTS.md](eval/HOLDOUT_V2_RESULTS.md).
 
-| Overall (micro) | v0.9.1 analyzer | v0.13.0 analyzer |
-|---|---|---|
-| Holdout precision | 0.875 | **0.968** |
-| Holdout recall | 0.444 | **0.968** |
-| Internal set precision / recall | 0.788 / 0.414 | 1.000 / 1.000 |
-| Internal set false-positive rate on hard negatives | 16.7% | 0% |
+| Overall (micro) | v0.9.1 | v0.13.1 | v0.14.0 |
+|---|---|---|---|
+| **Holdout v2** precision / recall / F1 | – | 0.959 / 0.972 / 0.966 | **0.973 / 1.000 / 0.986** |
+| Holdout v1 precision / recall | 0.875 / 0.444 | 0.968 / 0.968 | 0.955 / 1.000 |
+| Internal set precision / recall | 0.788 / 0.414 | 1.000 / 1.000 | 1.000 / 1.000 |
 
-Remaining holdout errors: a TCKN and an IBAN split across lines at a non-group boundary (missed), and placeholder keys such as
-`AKIAXXXXXXXXXXXXXXXX` / `ghp_xxxx…` (flagged). One holdout row (dash-separated IBAN) was fixed by a code-review finding that
-reported the same gap independently.
+Honest reading of the v0.14.0 numbers:
+- Holdout v2: the two v0.13.1 misses (a TCKN and an IBAN) are now found, and one card false positive is gone. The two remaining
+  false positives are placeholder-looking API keys that the analyzer flags.
+- Holdout v1: recall went up (both earlier misses are found), but precision went **down** by one row: a new card false positive,
+  most likely because partly overlapping matches are now merged and reported instead of dropped (a fix that stops secrets from leaking
+  past a mask). The other two false positives are placeholder keys such as `AKIAXXXXXXXXXXXXXXXX`. Nothing was tuned to remove it.
+- Synthetic false-positive measurements (random numeric documents, not a holdout): about 9% of 20-row tables of single-space
+  separated numbers and about 4% of `dd.mm.yyyy amount` rows get a TCKN finding, because the TCKN checksum passes about 1 in 100
+  random numbers. Tab-separated (spreadsheet) tables do not. Tracked for the next cycle.
 
 ```bash
-python eval/run_eval.py                                   # internal set
-python eval/run_eval.py --dataset eval/holdout.jsonl      # independent holdout
+python eval/run_eval.py                                      # internal set
+python eval/run_eval.py --dataset eval/holdout.jsonl         # holdout v1
+python eval/run_eval.py --dataset eval/holdout_v2.jsonl      # blind holdout v2
 ```
 
-CI fails if internal precision/recall drop below 0.97 or holdout below 0.9.
+CI fails if internal precision/recall drop below 0.97 or either holdout below 0.9.
 
 ---
 

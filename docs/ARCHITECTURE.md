@@ -1,4 +1,4 @@
-# Project: PromptSafe (Shadow AI DLP PoC v0.13.1)
+# Project: PromptSafe (Shadow AI DLP PoC v0.14.0)
 
 ## Architecture
 Browser-based Shadow AI DLP extension with local FastAPI detection backend and Fernet-encrypted (AES-128-CBC + HMAC-SHA256) SQLite audit logging. Proof of concept: the audit log has no tamper-proofing or immutability guarantee (see README, Known Limitations).
@@ -9,7 +9,7 @@ Browser Layer (Manifest V3)
 ├── background.js: Service Worker Broker (API bridge, Fail-closed logic)
 └── styles.css: Scoped modal styling (pgrd- namespace)
 
-Local Analysis Service (FastAPI @ localhost:8000)
+Local Analysis Service (FastAPI @ 127.0.0.1:8000)
 ├── main.py: FastAPI routing, request guards (Host allowlist + client header, no CORS), schemas, endpoints
 ├── analyzer.py: DLP detection: Unicode normalization, find_tckn / find_cards / find_ibans / find_secrets / find_pem, overlap resolution, redaction
 ├── database.py: SQLite audit store with Fernet field encryption
@@ -46,7 +46,7 @@ Local Analysis Service (FastAPI @ localhost:8000)
 | 3 | E2E Integration & Verification | `README.md`, end-to-end testing, live server validation, test verification | M1, M2 | DONE |
 
 ## Interface Contracts
-### Extension `background.js` ↔ FastAPI Backend (`http://localhost:8000`)
+### Extension `background.js` ↔ FastAPI Backend (`http://127.0.0.1:8000`)
 Every `/api/*` request must carry `X-PromptSafe-Client: extension` and a loopback `Host`.
 `/dashboard` needs only the `Host` check (no client header, no authentication) and serves decrypted history; this is by design, so it can be opened in a normal browser tab.
 The extension itself calls only `/api/analyze` and `/api/log`.
