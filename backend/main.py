@@ -92,24 +92,29 @@ def allowed_hosts() -> set:
 MAX_BODY_BYTES = 1_000_000
 
 
+def _no_store(request: Request, response):
+    """API responses (incl. decrypted incidents) must not be cached or sniffed; also applied to early rejections."""
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
+
+
 @app.middleware("http")
 async def request_guard(request: Request, call_next):
     if request.headers.get("host", "") not in allowed_hosts():
-        return JSONResponse({"detail": "Invalid host"}, status_code=status.HTTP_400_BAD_REQUEST)
+        return _no_store(request, JSONResponse({"detail": "Invalid host"}, status_code=status.HTTP_400_BAD_REQUEST))
     if request.url.path.startswith("/api/") and request.headers.get(CLIENT_HEADER) != CLIENT_HEADER_VALUE:
-        return JSONResponse({"detail": "Forbidden"}, status_code=status.HTTP_403_FORBIDDEN)
+        return _no_store(request, JSONResponse({"detail": "Forbidden"}, status_code=status.HTTP_403_FORBIDDEN))
     # Only Content-Length is checked; chunked bodies are not capped, which is acceptable on loopback.
     try:
         too_large = int(request.headers.get("content-length", "0")) > MAX_BODY_BYTES
     except ValueError:
         too_large = False
     if too_large:
-        return JSONResponse({"detail": "Request too large"}, status_code=status.HTTP_413_CONTENT_TOO_LARGE)
-    response = await call_next(request)
-    if request.url.path.startswith("/api/"):
-        response.headers["Cache-Control"] = "no-store"
-        response.headers["X-Content-Type-Options"] = "nosniff"
-    return response
+        # Literal 413: the status.HTTP_413_* constant name differs between Starlette versions.
+        return _no_store(request, JSONResponse({"detail": "Request too large"}, status_code=413))
+    return _no_store(request, await call_next(request))
 
 
 # -----------------------------------------------------------------------------
