@@ -3,6 +3,7 @@ PromptSafe - Encryption Module
 Provides Fernet (AES-128-CBC + HMAC-SHA256) symmetric encryption and decryption for at-rest SQLite storage.
 """
 
+import base64
 import os
 import logging
 import time
@@ -30,7 +31,10 @@ def get_or_create_key(key_path: Optional[Union[str, Path]] = None) -> bytes:
 
 def _read_key(path: Path) -> bytes:
     key = path.read_bytes().strip()
-    Fernet(key)  # validates length (44 base64 chars = 32 raw bytes) and encoding; ValueError if bad
+    # Explicit check: cryptography 51 accepts unpadded keys, so Fernet(key) alone no longer rejects them.
+    if len(key) != 44 or len(base64.urlsafe_b64decode(key)) != 32:
+        raise ValueError("key must be 44 url-safe base64 chars encoding 32 bytes")
+    Fernet(key)
     return key
 
 
