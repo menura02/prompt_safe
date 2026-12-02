@@ -326,7 +326,7 @@ def _scrub(text):
 
 
 @app.post("/api/log", response_model=IncidentLogResponse, tags=["Audit Logging"])
-async def log_incident_endpoint(payload: IncidentLogRequest):
+def log_incident_endpoint(payload: IncidentLogRequest):
     """
     Persists incident audit log with Fernet field-level encryption for sensitive fields.
     The server records its own timestamp; the client's one is only validated.
