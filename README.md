@@ -155,10 +155,10 @@ sequenceDiagram
 
      | Case | Notice |
      |---|---|
-     | Backend unreachable, no answer within **5 s**, an HTTP error other than 413/422, or unparseable JSON | "DLP Servis Bağlantı Hatası" (offline) |
+     | Backend unreachable, no answer within **5 s**, an HTTP error other than 413/422, unparseable JSON, or the extension's service worker does not answer | "DLP Servis Bağlantı Hatası" (offline) |
      | Prompt longer than **100,000** characters (checked before any request) | "Prompt çok uzun" |
      | Backend answers 413 or 422 | "Prompt reddedildi" |
-     | Enter in a text field that is not the recognized editor, or a click on a known send button with no recognized editor | "Editör tanınamadı" |
+     | Enter in a text area or rich-text editor that is not the recognized editor (plain `<input>` fields are ignored), or a click on a known send button with no recognized editor | "Editör tanınamadı" |
 
    - Any answer other than an explicit `blocked: false` counts as blocked.
    - The limits of this guarantee are listed under Known Limitations (for example #27: an unknown send button still passes on click).
@@ -346,7 +346,7 @@ The DLP engine uses real algorithmic validators (Mod10/Mod11 and Luhn checksums)
 | `10000000214` | ✅ **Valid Checksum** | Positive detection test |
 | `12345678900` | ❌ **Invalid Checksum** | False-positive prevention test |
 | `00000000000` | ❌ **Starts with 0** | Edge case boundary test |
-| `11111111110` | ❌ **Invalid Checksum** | Edge case boundary test |
+| `11111111111` | ❌ **Invalid Checksum** | Edge case boundary test |
 
 #### 2. Payment Cards (Credit / Debit)
 | Card Number | Luhn Status | Card Brand | Context Score |
@@ -360,10 +360,10 @@ The DLP engine uses real algorithmic validators (Mod10/Mod11 and Luhn checksums)
 #### 3. Developer & Cloud API Keys
 | API Key Sample | Target Provider | Pattern Rule |
 |---|---|---|
-| `sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` | OpenAI API Key | `sk-proj-[A-Za-z0-9_-]{40,}` |
-| `AKIAIOSFODNN7EXAMPLE` | AWS Access Key | `AKIA[0-9A-Z]{16}` |
-| `ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij` | GitHub Personal Token | `ghp_[A-Za-z0-9]{36}` |
-| `AIzaSyA-EXAMPLE000000000000000000000000` | Google Cloud API Key | `AIza[0-9A-Za-z\\-_]{35}` |
+| `sk-proj-TESTxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx` | OpenAI API Key | `sk-(?:proj\|svcacct\|admin)-[A-Za-z0-9_-]{20,}` |
+| `AKIAIOSFODNN7EXAMPLE` | AWS Access Key | `(?:AKIA\|ASIA)[0-9A-Z]{16}` |
+| `ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij` | GitHub Token | `(?:ghp\|gho\|ghu\|ghs\|ghr)_[A-Za-z0-9]{36,}` |
+| `AIzaSyA-EXAMPLE000000000000000000000000` | Google Cloud API Key | `AIza[0-9A-Za-z_-]{35}` |
 
 ---
 
@@ -605,7 +605,7 @@ PromptSafe is a proof of concept and carries no compliance certification. The po
 - Message edits are not inspected. Enter in an edit box is held back with the "Editör tanınamadı" notice, but an edit's Save / submit button that matches none of the known send-button selectors still passes on click (#27).
 - Site DOM selectors can break when ChatGPT, Claude or Gemini change their UI. Enter in an unrecognized text editor and clicks on a known send button with no recognized editor are blocked (fail-closed). A send button whose markup matches none of the known selectors is not caught on click; Enter is still caught. Claude's send button is matched in English (`Send message`) and Turkish (`Mesajı gönder`, `Mesaj gönder`); Gemini's real button label has not been checked.
 - The extension has only been tested against a simulated DOM. Interception, redaction and the modal have not been verified in a real browser on ChatGPT, Claude or Gemini; the checklist is in [docs/MANUAL_TEST.md](docs/MANUAL_TEST.md) and has not been run.
-- Worst-case analysis time is close to the extension's 5 s timeout: a 100,000-character input of `4 ` repeated took about 1.5–2 s on an idle machine and 4.4–4.7 s on a busy desktop (v0.13.1: 3.7–5.2 s on the same busy desktop). Past 5 s the extension blocks the prompt (fail-closed, not a leak). Normal prompts are fast: about 1 ms for a 950-character prompt and about 0.1 s for 100,000 characters of prose. Tracked in #23.
+- Worst-case analysis time is close to the extension's 5 s timeout: a 100,000-character input of `4 ` repeated took about 1.5–2 s on an idle machine and 4.4–4.7 s on a busy desktop (v0.13.1: 3.7–5.2 s on the same busy desktop), and more under heavy parallel load (3.3–6.8 s seen in one review run). Past 5 s the extension blocks the prompt (fail-closed, not a leak). Normal prompts are fast: about 1 ms for a 950-character prompt and about 0.1 s for 100,000 characters of prose. Tracked in #23.
 - Other processes on the local machine can reach the API on `127.0.0.1:8000` (local malware is outside the threat model).
 - The encryption key lives on the same machine as the database, so an attacker with access to the host can decrypt the audit data.
 - The extension can be disabled or removed by the user; enforcement would require mandatory installation via enterprise browser policy.

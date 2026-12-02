@@ -85,8 +85,8 @@ Every `/api/*` response, including early 400/403/413 rejections, carries `Cache-
 `/api/log` is self-reported: the server stores what the client sends and records its own UTC timestamp (the client's `timestamp` is only validated). It re-runs the analyzer on `justification`, `redacted_prompt` and each `value_masked` and stores the masked result (`_scrub`), so raw values in those fields are not stored. `site`, `type` and `confidence` are stored as sent (#28). It does not verify that the action reflects a real analysis. The current extension sends `REDACTED`, `JUSTIFIED` and `CANCELLED`; `BLOCKED` is accepted by the schema but not sent.
 
 ### Extension `content.js` ↔ Extension `background.js` (Message Passing)
-- `CHECK_PROMPT`: `{type: "CHECK_PROMPT", prompt: string, site: string}` -> `{success: boolean, data: {action: "ALLOW" | "BLOCK", blocked, risk_score, violations, redacted_prompt, error?, reason?}}`. On failure `success` is false and `data` is a blocking answer: 413/422 give `reason: "REJECTED"`; network errors, timeouts, other HTTP errors and unparseable JSON give the offline answer (`reason: "SERVICE_UNAVAILABLE"`). The content script adds `PROMPT_TOO_LONG` and `EDITOR_NOT_RECOGNIZED` itself.
-- `LOG_INCIDENT`: `{type: "LOG_INCIDENT", data: object}` -> `{success: boolean}`
+- `CHECK_PROMPT`: `{type: "CHECK_PROMPT", prompt: string, site: string, timestamp: string}` -> `{success: boolean, data: {action: "ALLOW" | "BLOCK", blocked, risk_score, violations, redacted_prompt, error?, reason?}}`. On failure `success` is false and `data` is a blocking answer: 413/422 give `reason: "REJECTED"`; network errors, timeouts, other HTTP errors and unparseable JSON give the offline answer (`reason: "SERVICE_UNAVAILABLE"`). The content script adds `PROMPT_TOO_LONG` and `EDITOR_NOT_RECOGNIZED` itself.
+- `LOG_INCIDENT`: `{type: "LOG_INCIDENT", data: object}` -> `{success: true, data}` or `{success: false, error}`. The content script sends nothing unless `success` is true.
 
 ## Code Layout
 ```
