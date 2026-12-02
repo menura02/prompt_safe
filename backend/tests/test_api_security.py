@@ -240,3 +240,54 @@ class TestKeyFile:
         monkeypatch.setenv("PROMPTSAFE_KEY_FILE", str(key))
         encryption.get_or_create_key()
         assert key.is_file()
+
+
+class TestEventLoopAndLimits:
+    def test_health_answers_while_analysis_runs(self, tmp_path, monkeypatch):
+        """A slow analysis must not block the event loop (the analyzer is sync, so the endpoint is a plain def)."""
+        import threading
+        import time
+        import main
+
+        monkeypatch.setenv("PROMPTSAFE_KEY_FILE", str(tmp_path / "key"))
+        monkeypatch.setenv("PROMPT_GUARD_DB_PATH", str(tmp_path / "t.db"))
+        monkeypatch.setenv("PROMPTSAFE_ALLOWED_HOSTS", "testserver")
+        encryption._cached_fernet = None
+        encryption._cached_key_path = None
+        database.init_db()
+        started = threading.Event()
+        real = main.analyzer.analyze_prompt
+
+        def slow(*args, **kwargs):
+            started.set()
+            time.sleep(1.5)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(main.analyzer, "analyze_prompt", slow)
+        # `with` keeps one shared event loop for all requests, like a real server.
+        with TestClient(app, headers=HEADERS) as c:
+            t = threading.Thread(target=lambda: c.post("/api/analyze", json={"prompt": "x"}))
+            t.start()
+            assert started.wait(5)
+            t0 = time.perf_counter()
+            assert c.get("/api/health").status_code == 200
+            elapsed = time.perf_counter() - t0
+            t.join()
+        assert elapsed < 0.5
+
+    def test_oversized_content_length_is_413(self, client):
+        res = client.post("/api/analyze", content=b"x" * 10,
+                          headers={"Content-Length": "5000000", "Content-Type": "application/json"})
+        assert res.status_code == 413
+        assert res.json() == {"detail": "Request too large"}
+        assert res.headers["cache-control"] == "no-store"
+        assert res.headers["x-content-type-options"] == "nosniff"
+
+    def test_turkish_100k_prompt_is_200(self, client):
+        assert client.post("/api/analyze", json={"prompt": "ğüşiöçĞÜŞİÖÇ" * 8333}).status_code == 200
+
+    @pytest.mark.parametrize("path", ["/api/incidents", "/api/stats", "/api/health"])
+    def test_api_responses_not_cacheable(self, client, path):
+        res = client.get(path)
+        assert res.headers["cache-control"] == "no-store"
+        assert res.headers["x-content-type-options"] == "nosniff"

@@ -327,7 +327,9 @@ class TestFastAPIEndpointResilience:
     def test_analyze_extreme_payload_performance(self, isolated_env):
         """Payloads over the 100k char limit are rejected (422); just under it is analyzed."""
         client = TestClient(app, headers=CLIENT_HEADERS)
-        too_big = "Bu bir test metnidir. Güvenlik analiz motorunu test ediyoruz. " * 8000 * 2
+        # 100,001 chars (with multi-byte 'ü'), well under the 1 MB body cap, so the 422 schema path is exercised
+        too_big = ("Bu bir test metnidir. Güvenlik analiz motorunu test ediyoruz. " * 1700)[:100_001]
+        assert len(too_big) == 100_001
         assert client.post("/api/analyze", json={"prompt": too_big, "site": "chatgpt.com"}).status_code == 422
 
         # ~95,000 characters of clean text + 1 embedded TCKN
