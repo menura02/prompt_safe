@@ -28,7 +28,8 @@ const LOGGED = { success: true, data: { incident_id: 1 } };
   section('Boundary inputs');
 
   await test('100,000 character prompt is analyzed whole, without stack overflow', async () => {
-    const huge = 'A'.repeat(50000) + ' 12345678901 ' + 'B'.repeat(50000);
+    const huge = 'A'.repeat(49993) + ' 12345678901 ' + 'B'.repeat(49994);
+    assert.strictEqual(huge.length, 100000, 'fixture must sit exactly at the limit');
     const p = openSite('chatgpt', { CHECK_PROMPT: () => BLOCK }, huge);
     const ev = p.key(p.editor);
     await settle();
