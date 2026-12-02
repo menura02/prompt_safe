@@ -343,3 +343,54 @@ def test_card_worst_cases_stay_fast(text):
     # The bound that matters is the extension's 5 s request timeout (a slower answer fails closed).
     # Locally ~1.6 s; CI runners are slower, so assert a 4 s budget, still under that timeout.
     assert time.perf_counter() - t < 4
+
+
+# ------------------------------------------------------------------ TCKN / IBAN separator parity with cards
+@pytest.mark.parametrize("text", [
+    "TC: 100000001\n46", "TC: 1000000\n0146", "TC: 100 \n 000 001 46",
+    "TCKN: 100\t000\t001\t46", "TCKN: 100  000  001  46", "TCKN: 100–000–001–46",
+    "TCKN: 100/000/001/46", "TCKN: 100_000_001_46",
+])
+def test_tckn_card_style_separators(text):
+    res = analyze_prompt(text)
+    assert [v["type"] for v in res["violations"]] == ["TCKN"]
+    assert res["redacted_prompt"].startswith("TC") and res["redacted_prompt"].endswith("[GİZLİ_TCKN]")
+    assert not any(c.isdigit() for c in res["redacted_prompt"])
+
+
+def test_tckn_mask_shows_only_last_two_digits():
+    import re
+    for text in [f"TCKN {TCKN}", "TCKN 10000000214", "TC: 100000001\n46"]:
+        assert re.fullmatch(r"\*{9}\d{2}", analyze_prompt(text)["violations"][0]["value_masked"])
+
+
+def test_tckn_two_line_breaks_are_not_joined():
+    assert types("TC: 100000001\n\n46") == []
+
+
+_IBAN_GROUPS = [IBAN[:4], IBAN[4:8], IBAN[8:12], IBAN[12:16], IBAN[16:20], IBAN[20:24], IBAN[24:]]
+
+
+@pytest.mark.parametrize("text", [
+    "IBAN: TR 33 0006 1005 1978 6457 8413 26",
+    "IBAN: " + "\n".join(_IBAN_GROUPS[:3]) + "\n" + " ".join(_IBAN_GROUPS[3:]),
+    "IBAN: " + "  ".join(_IBAN_GROUPS),
+    "IBAN: " + ".".join(_IBAN_GROUPS),
+    "IBAN: " + "\t".join(_IBAN_GROUPS),
+    "IBAN: " + "/".join(_IBAN_GROUPS),
+    "IBAN: " + "_".join(_IBAN_GROUPS),
+    "IBAN: " + "–".join(_IBAN_GROUPS),
+    f"IBAN: {IBAN[:4]} \n {IBAN[4:]}",
+])
+def test_iban_card_style_separators(text):
+    res = analyze_prompt(text)
+    assert [v["type"] for v in res["violations"]] == ["IBAN"]
+    assert res["redacted_prompt"] == "IBAN: [GİZLİ_IBAN]"
+
+
+@pytest.mark.parametrize("text", ["1 " * 50000, "TR" + "1 " * 50000, "1\n" * 50000, "TR" + "1\n" * 50000])
+def test_tckn_iban_worst_cases_stay_fast(text):
+    import time
+    t = time.perf_counter()
+    analyze_prompt(text)
+    assert time.perf_counter() - t < 4

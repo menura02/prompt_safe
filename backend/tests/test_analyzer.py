@@ -25,7 +25,7 @@ class TestTCKNDetection:
         assert len(res["violations"]) == 1
         assert res["violations"][0]["type"] == "TCKN"
         assert res["violations"][0]["confidence"] == "HIGH"
-        assert res["violations"][0]["value_masked"] == "100***0146"
+        assert res["violations"][0]["value_masked"] == "*********46"
         assert "[GİZLİ_TCKN]" in res["redacted_prompt"]
         assert "10000000146" not in res["redacted_prompt"]
 
@@ -34,7 +34,7 @@ class TestTCKNDetection:
         res = analyze_prompt("TCKN: 10000000214")
         assert res["blocked"] is True
         assert res["violations"][0]["type"] == "TCKN"
-        assert res["violations"][0]["value_masked"] == "100***0214"
+        assert res["violations"][0]["value_masked"] == "*********14"
 
     def test_invalid_tckn_rejection(self):
         """Scenario 2: Invalid 11 digits (checksum failure or 0 prefix) not flagged."""

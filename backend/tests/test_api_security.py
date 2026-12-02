@@ -32,7 +32,7 @@ def client(tmp_path, monkeypatch):
 
 def valid_log(**over):
     body = {"site": "chatgpt.com", "action": "BLOCKED", "risk_score": 0.9,
-            "violations": [{"type": "TCKN", "value_masked": "100***0146"}]}
+            "violations": [{"type": "TCKN", "value_masked": "*********46"}]}
     body.update(over)
     return body
 
