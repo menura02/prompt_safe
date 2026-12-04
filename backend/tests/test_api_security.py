@@ -286,7 +286,7 @@ class TestEventLoopAndLimits:
     def test_turkish_100k_prompt_is_200(self, client):
         assert client.post("/api/analyze", json={"prompt": "ğüşiöçĞÜŞİÖÇ" * 8333}).status_code == 200
 
-    @pytest.mark.parametrize("path", ["/api/incidents", "/api/stats", "/api/health"])
+    @pytest.mark.parametrize("path", ["/api/incidents", "/api/stats", "/api/health", "/dashboard"])
     def test_api_responses_not_cacheable(self, client, path):
         res = client.get(path)
         assert res.headers["cache-control"] == "no-store"

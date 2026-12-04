@@ -359,6 +359,7 @@ DASHBOARD_HEADERS = {
     "X-Frame-Options": "DENY",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",  # the page holds decrypted incidents: keep it out of the browser cache
 }
 
 
