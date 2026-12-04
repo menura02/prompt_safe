@@ -223,13 +223,7 @@ def analyze_prompt_endpoint(payload: AnalyzeRequest):
     Returns violation list, risk score, and redacted prompt.
     """
     try:
-        result = analyzer.analyze_prompt(payload.prompt)
-        return AnalyzeResponse(
-            blocked=result.get("blocked", False),
-            risk_score=result.get("risk_score", 0.0),
-            violations=result.get("violations", []),
-            redacted_prompt=result.get("redacted_prompt", None),
-        )
+        return AnalyzeResponse(**analyzer.analyze_prompt(payload.prompt))
     except Exception:
         logger.error("Error during prompt analysis", exc_info=True)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="Internal error")
