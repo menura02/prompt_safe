@@ -827,7 +827,8 @@
                                 <td>
                                     <div class="prompt-preview-container">
                                         <div class="prompt-box" title="Decrypted Redacted Prompt">
-                                            {{ inc.redacted_prompt or '(no redacted prompt)' }}
+                                            {# Preview only: the full text is in the Inspect payload, so it is not sent twice. #}
+                                            {{ inc.redacted_prompt | truncate(300) if inc.redacted_prompt else '(no redacted prompt)' }}
                                         </div>
                                     </div>
                                 </td>

@@ -18,7 +18,7 @@ The solution couples a lightweight **Google Chrome Extension (Manifest V3)** wit
 | Detected types | 6: TCKN, payment card, TR IBAN, API key (7 providers), JWT, PEM private key |
 | Holdout v2 (107 prompts, per secret) | precision **0.975**, recall **0.987**, F1 **0.981** |
 | Internal eval set (154 prompts) | precision 1.000, recall 1.000 |
-| Automated tests | 359 backend (pytest) + 80 extension (Node) |
+| Automated tests | 360 backend (pytest) + 80 extension (Node) |
 | Prompt size limit | 100,000 characters (extension and backend) |
 | Request body limit | 1,000,000 bytes |
 | Extension timeout | 5 s, then fail-closed |
@@ -462,7 +462,7 @@ Open **[http://localhost:8000/dashboard](http://localhost:8000/dashboard)** in y
   - The current extension logs `REDACTED`, `JUSTIFIED` and `CANCELLED`; it never sends `BLOCKED`, so that counter stays at zero unless something else posts it.
 - **Audit Incident Table**:
   - Shows only the **latest 100 incidents**, newest first. Older incidents stay in the database but are not listed on this page. The counters count all incidents.
-  - Columns: ID, timestamp (UTC), site, violation types, risk score, action, redacted prompt, justification. Search and the action/site filters run in the browser over those 100 rows.
+  - Columns: ID, timestamp (UTC), site, violation types, risk score, action, redacted prompt, justification. Search and the action/site filters run in the browser over those 100 rows; the table shows the first 300 characters of each prompt, so search only sees those (Inspect shows the full text).
   - `GET /api/incidents?limit=&offset=` (max 500 per call) returns older records as JSON, but it needs the `X-PromptSafe-Client` header.
 - **Forensic Modal & On-The-Fly Decryption**:
   - The **Inspect** button on a row opens the forensic modal with the redacted prompt, the business justification and the raw incident JSON. Fields are decrypted when read.
@@ -543,13 +543,13 @@ Test counts at v0.15.0 (they change between releases; run the suites for current
 |---|---|---|
 | Backend (pytest) | `test_detection.py` | 161 |
 | | `test_redaction.py` | 109 |
-| | `test_api_security.py` | 40 |
+| | `test_api_security.py` | 41 |
 | | `test_analyzer.py` | 14 |
 | | `test_adversarial.py` | 14 |
 | | `test_backend.py` | 11 |
 | | `test_log_remask.py` | 7 |
 | | `test_key_format.py` | 3 |
-| | **Backend total** | **359** |
+| | **Backend total** | **360** |
 | Extension (Node) | `content.test.js` | 54 |
 | | `edge-cases.test.js` (service worker) | 19 |
 | | `adversarial.test.js` | 7 |

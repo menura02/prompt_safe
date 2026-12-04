@@ -129,6 +129,12 @@ class TestLoneSurrogate:
 
 
 class TestHardening:
+    def test_dashboard_sends_a_long_prompt_once(self, client):
+        long_prompt = "uzun metin " * 500
+        assert client.post("/api/log", json=valid_log(action="REDACTED", redacted_prompt=long_prompt)).status_code == 200
+        body = client.get("/dashboard").text
+        assert body.count(long_prompt) == 1  # full text only in the Inspect payload, the table shows a preview
+
     def test_dashboard_security_headers(self, client):
         res = client.get("/dashboard")
         assert res.status_code == 200
