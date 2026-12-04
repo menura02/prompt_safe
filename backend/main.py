@@ -223,7 +223,7 @@ def analyze_prompt_endpoint(payload: AnalyzeRequest):
     Returns violation list, risk score, and redacted prompt.
     """
     try:
-        result = analyzer.analyze_prompt(payload.prompt, payload.site)
+        result = analyzer.analyze_prompt(payload.prompt)
         return AnalyzeResponse(
             blocked=result.get("blocked", False),
             risk_score=result.get("risk_score", 0.0),

@@ -12,13 +12,13 @@ Pipeline:  normalize -> detect on normalized text -> resolve overlaps -> redact 
 3. merge_spans(): overlapping matches are merged into one span covering all of them, so no part of
    a secret stays visible. Partially overlapping findings all stay in `violations`; a match fully
    inside another one is not reported separately.
-4. Public contract: analyze_prompt(prompt, site=None) -> dict (see its docstring).
+4. Public contract: analyze_prompt(prompt) -> dict (see its docstring).
 """
 
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Tuple
 
 
 @dataclass
@@ -296,13 +296,13 @@ def merge_spans(matches: List[Match]) -> Tuple[List[Match], List[List[Any]]]:
     return findings, spans
 
 
-def analyze_prompt(prompt: str, site: Optional[str] = None) -> Dict[str, Any]:
+def analyze_prompt(prompt: str) -> Dict[str, Any]:
     """
     Scan a prompt for TCKN, CREDIT_CARD, IBAN, PRIVATE_KEY, JWT and API_KEY.
 
     Returns {"blocked", "risk_score", "violations": [{"type", "value_masked", "confidence",
     "context_keywords"}], "redacted_prompt"}; redacted_prompt is None when nothing was found.
-    Any finding (HIGH or MEDIUM) blocks. `site` is accepted for API compatibility but unused.
+    Any finding (HIGH or MEDIUM) blocks.
     """
     clean = {"blocked": False, "risk_score": 0.0, "violations": [], "redacted_prompt": None}
     if not prompt or not prompt.strip():

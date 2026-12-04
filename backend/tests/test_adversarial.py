@@ -233,7 +233,6 @@ class TestDatabaseConcurrencyAndResilience:
                 action=payload,
                 justification=f"Justification: {payload}",
                 redacted_prompt=f"Redacted: {payload}",
-                timestamp=payload,
                 db_path=db_path
             )
             assert inc_id > 0
