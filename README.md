@@ -16,7 +16,7 @@ The solution couples a lightweight **Google Chrome Extension (Manifest V3)** wit
 | | |
 |---|---|
 | Detected types | 6: TCKN, payment card, TR IBAN, API key (7 providers), JWT, PEM private key |
-| Blind holdout v2 (107 prompts) | precision **0.973**, recall **1.000**, F1 **0.986** |
+| Holdout v2 (107 prompts, per secret) | precision **0.975**, recall **0.987**, F1 **0.981** |
 | Internal eval set (154 prompts) | precision 1.000, recall 1.000 |
 | Automated tests | 359 backend (pytest) + 80 extension (Node) |
 | Prompt size limit | 100,000 characters (extension and backend) |
@@ -478,18 +478,25 @@ Detected types: **TCKN** (mod-10/11 checksum), **payment cards** (Luhn + brand p
 **TR IBAN** (mod-97), **API keys** (AWS, OpenAI, Anthropic, GitHub, Google, Slack, Stripe), **JWT**, **PEM private keys**.
 Text is normalized first (NFKC, full-width and other Unicode digits, zero-width characters removed) and masks are applied to the original text.
 
-Two fully synthetic, labeled datasets are used. Each prompt lists the categories it really contains; `eval/run_eval.py`
-compares that set with what the analyzer reports and computes precision / recall per category.
+Two fully synthetic, labeled datasets are used. Each prompt lists the secrets it really contains, one entry per secret
+(a type listed twice means two secrets of that type); `eval/run_eval.py` counts what the analyzer reports per type and
+computes precision / recall per category. Until v0.14.1 each type counted once per row, so a missed second secret of the
+same type was invisible.
 
 - `eval/dataset.jsonl` (154 prompts: positives, hard negatives such as phone / order / invoice numbers, evasion attempts). Written by the same developer as the analyzer, so it is a regression set, not an unbiased score.
 - `eval/holdout.jsonl` (94 prompts, holdout v1) was written by a separate tester **without access to the analyzer or the first dataset** and frozen afterwards. Some of its rows were seen during code review, so it is **no longer fully blind**.
 - `eval/holdout_v2.jsonl` (107 prompts, blind holdout v2) was written in the v0.14.0 cycle by a QA engineer who did not read the analyzer, `eval/` or the backend tests. It is frozen and the analyzer is not tuned against it. **This is the number to quote.** Baseline details: [eval/HOLDOUT_V2_RESULTS.md](eval/HOLDOUT_V2_RESULTS.md).
 
-| Overall (micro) | v0.9.1 | v0.13.1 | v0.14.0 |
-|---|---|---|---|
-| **Holdout v2** precision / recall / F1 | – | 0.959 / 0.972 / 0.966 | **0.973 / 1.000 / 0.986** |
-| Holdout v1 precision / recall | 0.875 / 0.444 | 0.968 / 0.968 | 0.955 / 1.000 |
-| Internal set precision / recall | 0.788 / 0.414 | 1.000 / 1.000 | 1.000 / 1.000 |
+| Overall (micro) | v0.9.1 | v0.13.1 | v0.14.0 | v0.15.0 (per secret) |
+|---|---|---|---|---|
+| **Holdout v2** precision / recall / F1 | – | 0.959 / 0.972 / 0.966 | 0.973 / 1.000 / 0.986 | **0.975 / 0.987 / 0.981** |
+| Holdout v1 precision / recall | 0.875 / 0.444 | 0.968 / 0.968 | 0.955 / 1.000 | 0.962 / 1.000 |
+| Internal set precision / recall | 0.788 / 0.414 | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 |
+
+v0.15.0 has the same detection code as v0.14.0; only the counting changed. Per-secret counting found one miss the old
+counting hid: in holdout v2 row `v2-006` the second of two glued API keys is not found. It is documented, not fixed by
+tuning against the row. During the 2026-12-04 audit the 15 holdout rows with several secrets of one type (8 in v1, 7 in v2)
+were read to label their counts, so those rows of holdout v2 are no longer blind either.
 
 Honest reading of the v0.14.0 numbers:
 - Holdout v2: the two v0.13.1 misses (a TCKN and an IBAN) are now found, and one card false positive is gone. The two remaining
@@ -508,17 +515,17 @@ python eval/run_eval.py --dataset eval/holdout.jsonl         # holdout v1
 python eval/run_eval.py --dataset eval/holdout_v2.jsonl      # blind holdout v2
 ```
 
-Per category, v0.14.0 (v0.14.1 and v0.15.0 have the same detection code):
+Per category, v0.15.0 (per secret):
 
 | Category | Internal set (TP / FP / FN) | Holdout v2 (TP / FP / FN) | Holdout v2 precision / recall |
 |---|---|---|---|
 | TCKN | 27 / 0 / 0 | 14 / 0 / 0 | 1.000 / 1.000 |
-| CREDIT_CARD | 35 / 0 / 0 | 21 / 0 / 0 | 1.000 / 1.000 |
-| IBAN | 7 / 0 / 0 | 10 / 0 / 0 | 1.000 / 1.000 |
-| API_KEY | 21 / 0 / 0 | 18 / 2 / 0 | 0.900 / 1.000 |
+| CREDIT_CARD | 35 / 0 / 0 | 23 / 0 / 0 | 1.000 / 1.000 |
+| IBAN | 7 / 0 / 0 | 12 / 0 / 0 | 1.000 / 1.000 |
+| API_KEY | 21 / 0 / 0 | 20 / 2 / 1 | 0.909 / 0.952 |
 | JWT | 3 / 0 / 0 | 5 / 0 / 0 | 1.000 / 1.000 |
 | PRIVATE_KEY | 6 / 0 / 0 | 4 / 0 / 0 | 1.000 / 1.000 |
-| **Total** | **99 / 0 / 0** | **72 / 2 / 0** | **0.973 / 1.000** |
+| **Total** | **99 / 0 / 0** | **78 / 2 / 1** | **0.975 / 0.987** |
 
 Holdout v2 by row type: 37 positive, 26 evasion, 44 negative rows; 2 of the 44 negative rows (4.5%) get a false finding.
 
