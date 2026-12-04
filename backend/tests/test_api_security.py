@@ -49,7 +49,7 @@ class TestAccessControl:
         assert "access-control-allow-origin" not in pre.headers
 
     @pytest.mark.parametrize("method,path", [
-        ("get", "/api/health"), ("get", "/api/policies"), ("get", "/api/stats"),
+        ("get", "/api/health"), ("get", "/api/stats"),
         ("get", "/api/incidents"), ("post", "/api/analyze"), ("post", "/api/log")])
     def test_missing_client_header_is_403(self, client, method, path):
         res = getattr(client, method)(path, headers={CLIENT_HEADER: ""})
@@ -154,10 +154,6 @@ class TestHardening:
         res = client.post("/api/log", json=valid_log())
         assert res.status_code == 500
         assert res.json() == {"detail": "Internal error"}
-
-    def test_policies_do_not_claim_secret_detection(self, client):
-        text = str(client.get("/api/policies").json())
-        assert "Secret" not in text
 
 
 class TestNoRawPromptStorage:

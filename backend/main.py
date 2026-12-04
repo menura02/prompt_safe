@@ -198,20 +198,6 @@ class HealthResponse(BaseModel):
     version: str = Field(default=__version__)
 
 
-class PolicyRule(BaseModel):
-    id: str
-    name: str
-    type: str
-    severity: str
-    action: str
-    description: str
-
-
-class PoliciesResponse(BaseModel):
-    rules: List[PolicyRule]
-    fail_closed: bool = True
-
-
 # -----------------------------------------------------------------------------
 # Endpoints
 # -----------------------------------------------------------------------------
@@ -227,74 +213,6 @@ async def get_health():
     Health check endpoint for Chrome Extension service worker and monitoring.
     """
     return HealthResponse(status="ok", version=__version__)
-
-
-@app.get("/api/policies", response_model=PoliciesResponse, tags=["Policies"])
-async def get_policies():
-    """
-    Returns active DLP policies and the fail_closed operational directive.
-    """
-    rules = [
-        PolicyRule(
-            id="TCKN_RULE",
-            name="T.C. Kimlik Numarası Koruması",
-            type="ALGORITHMIC_CHECKSUM",
-            severity="HIGH",
-            action="BLOCK",
-            description="11 haneli TCKN tespiti, ilk hane sıfır kontrolü ve mod10/mod11 doğrulama algoritması."
-        ),
-        PolicyRule(
-            id="CREDIT_CARD_RULE",
-            name="Kredi Kartı Veri Sızıntısı Koruması",
-            type="LUHN_CHECKSUM_AND_CONTEXT",
-            severity="HIGH",
-            action="BLOCK",
-            description="13-19 haneli Luhn algoritması doğrulaması ve ±50 karakter bağlamsal anahtar kelime puanlaması."
-        ),
-        PolicyRule(
-            id="API_KEY_RULE",
-            name="API Anahtarı Koruması",
-            type="PATTERN_MATCHING",
-            severity="CRITICAL",
-            action="BLOCK",
-            description=("AWS (AKIA/ASIA, bağlamlı aws_secret_access_key), OpenAI (sk-proj/sk-svcacct/sk-admin), "
-                         "Anthropic (sk-ant-), GitHub (ghp_/gho_/ghu_/ghs_/ghr_/github_pat_), Google (AIza), "
-                         "Slack (xox*) ve Stripe (sk_live_/rk_live_) API anahtarı tespiti.")
-        ),
-        PolicyRule(
-            id="IBAN_RULE",
-            name="IBAN Koruması",
-            type="ALGORITHMIC_CHECKSUM",
-            severity="HIGH",
-            action="BLOCK",
-            description="TR IBAN tespiti ve mod-97 doğrulaması."
-        ),
-        PolicyRule(
-            id="JWT_RULE",
-            name="JWT Token Koruması",
-            type="PATTERN_MATCHING",
-            severity="HIGH",
-            action="BLOCK",
-            description="Üç parçalı (header.payload.signature) JSON Web Token tespiti."
-        ),
-        PolicyRule(
-            id="PRIVATE_KEY_RULE",
-            name="Özel Anahtar (PEM) Koruması",
-            type="PATTERN_MATCHING",
-            severity="CRITICAL",
-            action="BLOCK",
-            description="PEM biçimli özel anahtar bloklarının (BEGIN ... PRIVATE KEY) tespiti."
-        ),
-        PolicyRule(
-            id="UNICODE_NORMALIZATION",
-            name="Unicode Normalizasyonu",
-            type="PREPROCESSING",
-            severity="INFO",
-            action="NORMALIZE",
-            description="Tam genişlik rakamlar ve sıfır genişlikli karakterler analizden önce normalize edilir (kaçınma önleme)."
-        ),
-    ]
-    return PoliciesResponse(rules=rules, fail_closed=True)
 
 
 @app.post("/api/analyze", response_model=AnalyzeResponse, tags=["DLP Analysis"])

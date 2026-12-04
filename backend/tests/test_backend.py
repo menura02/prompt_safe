@@ -176,22 +176,6 @@ class TestFastAPIServerEndpoints:
         assert data["status"] == "ok"
         assert data["version"] == __version__
 
-    def test_policies_endpoint(self, temp_environment):
-        client = TestClient(app, headers=CLIENT_HEADERS)
-        res = client.get("/api/policies")
-        assert res.status_code == 200
-        data = res.json()
-        assert data["fail_closed"] is True
-        rule_ids = [r["id"] for r in data["rules"]]
-        assert "TCKN_RULE" in rule_ids
-        assert "CREDIT_CARD_RULE" in rule_ids
-        assert "API_KEY_RULE" in rule_ids
-        for rid in ("IBAN_RULE", "JWT_RULE", "PRIVATE_KEY_RULE", "UNICODE_NORMALIZATION"):
-            assert rid in rule_ids
-        text = str(data)
-        for token in ("Anthropic", "sk-ant-", "Stripe", "Slack", "github_pat_", "ASIA", "mod-97"):
-            assert token in text
-
     def test_analyze_clean_prompt(self, temp_environment):
         client = TestClient(app, headers=CLIENT_HEADERS)
         payload = {"prompt": "Bu tamamen zararsız bir prompt metnidir.", "site": "chatgpt.com"}

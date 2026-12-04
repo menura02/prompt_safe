@@ -88,7 +88,7 @@ graph TB
     style DASH fill:#e8f5e9,stroke:#4CAF50
 ```
 
-The extension only calls `/api/analyze` and `/api/log`. `/api/health` and `/api/policies` are not used by the extension, and `/dashboard` is opened by hand in a browser.
+The extension only calls `/api/analyze` and `/api/log`. `/api/health` is not used by the extension, and `/dashboard` is opened by hand in a browser.
 
 ### End-to-End Flow
 

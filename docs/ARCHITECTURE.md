@@ -40,7 +40,7 @@ Tests: 361 pytest + 79 Node. Eval sets: 154 internal, 94 holdout v1, 107 blind h
 | 4 | Prompt Redaction | Masking findings with `[GİZLİ_TCKN]`, `[GİZLİ_KART]`, `[GİZLİ_ANAHTAR]`, `[GİZLİ_IBAN]` on the original text | M1 | implementation_plan.md §4.2 |
 | 5 | Fernet Encryption (AES-128-CBC + HMAC-SHA256) | At-rest field-level encryption for `redacted_prompt` and `justification` in SQLite; the raw prompt is never stored | M1 | implementation_plan.md §4.2 |
 | 6 | SQLite Audit Store | Incident logging schema and retrieval functions with on-the-fly decryption (no tamper-proofing) | M1 | implementation_plan.md §4.2 |
-| 7 | FastAPI Endpoints | `/api/health`, `/api/policies`, `/api/analyze`, `/api/log`, `/api/stats`, `/api/incidents`, `/dashboard` | M1 | implementation_plan.md §4.2 |
+| 7 | FastAPI Endpoints | `/api/health`, `/api/analyze`, `/api/log`, `/api/stats`, `/api/incidents`, `/dashboard` | M1 | implementation_plan.md §4.2 |
 | 8 | Jinja2 Incident Dashboard | Server-rendered single page (no auto-refresh; the Refresh button reloads it) with incident counters ("today" in UTC) and a decrypted table of the latest 100 incidents | M1 | implementation_plan.md §4.2 |
 | 9 | Test Suites & Eval | pytest suites, Node extension tests, labeled eval set + two holdout sets (v1, blind v2) with precision/recall gates in CI (`eval/`) | M1 | implementation_plan.md §4.2 |
 | 10 | Manifest V3 Extension Config | Permissions, host_permissions, content_scripts, background service worker | M2 | implementation_plan.md §4.1 |
@@ -71,8 +71,6 @@ The extension itself calls only `/api/analyze` and `/api/log`.
   - Response: `{"status": "ok", "incident_id": int}`
 - `GET /api/health`
   - Response: `{"status": "ok", "version": "<semver>"}`
-- `GET /api/policies`
-  - Response: `{"rules": list, "fail_closed": true}`
 - `GET /api/stats`
   - Response: `{"total_incidents": int, "today_incidents": int, "actions": {...}, "violation_types": {...}}`. "Today" is the UTC date.
 - `GET /api/incidents?limit=100&offset=0`
