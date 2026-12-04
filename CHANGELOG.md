@@ -6,12 +6,19 @@ on 0.x: minor bumps may contain breaking changes.
 
 ## [0.15.0]
 
-Audit fixes (see `docs/AUDIT_2026-12-04.md`). Detection results are the same as 0.14.1.
+Audit fixes (see `docs/AUDIT_2026-12-04.md` and `docs/AUDIT_2026-12-04_round2.md`). Detection code is the same as 0.14.1;
+the eval now counts each secret, so its numbers changed (see below).
 
 ### Removed
 - **Breaking:** `GET /api/policies`. Nothing called it, and its hand-written rule list repeated `analyzer.py`.
 - The `action: "BLOCK" | "ALLOW"` field of the service worker's `CHECK_PROMPT` answer; the content script only reads `blocked`.
 - Unused parameters: `analyze_prompt(site=)`, `log_incident(timestamp=)` and its string/None `violations` form.
+
+### Changed
+- `eval/run_eval.py` counts each secret instead of each type per row; 15 holdout rows (8 in v1, 7 in v2) now list one entry
+  per secret. This revealed one hidden miss (`v2-006`, second of two glued keys). Holdout v2: 0.975 / 0.987 / 0.981
+  (precision / recall / F1); holdout v1: 0.962 / 1.000. Those 15 rows were read to label them, so they are no longer blind.
+- The dashboard table shows the first 300 characters of each prompt; the full text is sent once, in the Inspect payload.
 
 ### Fixed
 - Closing a fail-closed notice (backend offline, unknown editor, prompt too long, rejected) no longer logs a
