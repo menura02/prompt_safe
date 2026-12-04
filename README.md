@@ -109,11 +109,11 @@ sequenceDiagram
     
     alt No Violation
         API-->>BG: {blocked: false}
-        BG-->>CS: {action: "ALLOW"}
+        BG-->>CS: {blocked: false}
         CS->>CS: Simulate original submission
     else Violation Detected
         API-->>BG: {blocked: true, violations: [...], redacted_prompt: "..."}
-        BG-->>CS: {action: "BLOCK", violations, redacted_prompt}
+        BG-->>CS: {blocked: true, violations, redacted_prompt}
         CS->>CS: Show Security Warning Modal
         
         alt Redact & Send

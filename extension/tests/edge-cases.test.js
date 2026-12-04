@@ -20,7 +20,6 @@ const check = { type: 'CHECK_PROMPT', prompt: 'Hassas veri', site: 'chatgpt.com'
 
 function assertFailClosed(res) {
   assert.strictEqual(res.success, false);
-  assert.strictEqual(res.data.action, 'BLOCK');
   assert.strictEqual(res.data.blocked, true);
   assert.strictEqual(res.data.reason, 'SERVICE_UNAVAILABLE');
   assert.strictEqual(res.data.risk_score, 1.0);
@@ -84,7 +83,6 @@ const hangingFetch = (opts) => new Promise((_, reject) => {
       const bg = loadBackground(async () => ({ ok: false, status, statusText: 'rejected' }));
       const res = await bg.send(check);
       assert.strictEqual(res.success, false);
-      assert.strictEqual(res.data.action, 'BLOCK');
       assert.strictEqual(res.data.blocked, true);
       assert.strictEqual(res.data.reason, 'REJECTED');
       assert.ok(!res.data.violations.some((v) => v.type === 'SERVICE_UNAVAILABLE'));
@@ -110,7 +108,7 @@ const hangingFetch = (opts) => new Promise((_, reject) => {
     assert.strictEqual(typeof body.site, 'string');
     assert.strictEqual(typeof body.timestamp, 'string');
     assert.strictEqual(res.success, true);
-    assert.strictEqual(res.data.action, 'BLOCK');
+    assert.strictEqual(res.data.blocked, true);
     assert.strictEqual(res.data.risk_score, 0.95);
     assert.strictEqual(res.data.violations[0].value_masked, '123*****901');
     assert.strictEqual(res.data.redacted_prompt, BACKEND_BLOCK.redacted_prompt);
@@ -120,15 +118,13 @@ const hangingFetch = (opts) => new Promise((_, reject) => {
     const bg = loadBackground(okJson({ blocked: false, risk_score: 0, violations: [], redacted_prompt: null }));
     const res = await bg.send(check);
     assert.strictEqual(res.success, true);
-    assert.strictEqual(res.data.action, 'ALLOW');
     assert.strictEqual(res.data.blocked, false);
   });
 
   await test('CHECK_PROMPT: missing or invalid `blocked` fails closed to BLOCK', async () => {
     for (const body of [{ risk_score: 0, violations: [] }, { blocked: null }, { blocked: 'no' }, {}]) {
       const res = await loadBackground(okJson(body)).send(check);
-      assert.strictEqual(res.data.action, 'BLOCK', JSON.stringify(body));
-      assert.strictEqual(res.data.blocked, true);
+      assert.strictEqual(res.data.blocked, true, JSON.stringify(body));
     }
   });
 
