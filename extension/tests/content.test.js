@@ -260,6 +260,22 @@ function justify(page, reason = JUSTIFICATION) {
     assert.strictEqual(p.ofType('CHECK_PROMPT').length, 2, 'a new attempt is analyzed again');
   });
 
+  await test('Closing a fail-closed notice (unknown editor, too long, offline) logs no incident', async () => {
+    const unknown = openSite('chatgpt', handlers(ALLOW));
+    unknown.key(unknown.el('textarea', { text: 'x' }));
+    const tooLong = openSite('chatgpt', handlers(BLOCK), 'a'.repeat(100001));
+    tooLong.key(tooLong.editor);
+    const offline = openSite('chatgpt', handlers(undefined));
+    offline.key(offline.editor);
+    await settle();
+    for (const [name, p] of [['unknown', unknown], ['tooLong', tooLong], ['offline', offline]]) {
+      p.modal().getElementById('pgrd-btn-cancel').onclick();
+      await settle();
+      assert.strictEqual(p.document.getElementById('pgrd-root'), null, `${name}: modal closed`);
+      assert.strictEqual(p.ofType('LOG_INCIDENT').length, 0, `${name}: no incident logged`);
+    }
+  });
+
   await test('A failing CANCELLED log does not matter', async () => {
     const p = openSite('chatgpt', handlers(BLOCK, undefined));
     p.key(p.editor);

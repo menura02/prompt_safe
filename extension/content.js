@@ -373,7 +373,8 @@
     }
 
     $('pgrd-btn-cancel').onclick = () => {
-      ask({
+      // Fail-closed notices (offline, unknown editor, too long, rejected) found nothing: no incident.
+      if (!isOffline) ask({
         type: 'LOG_INCIDENT',
         data: {
           site: window.location.hostname,
