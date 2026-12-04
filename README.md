@@ -1,4 +1,4 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.14.1)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.15.0)
 
 [![CI](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml/badge.svg)](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -11,14 +11,14 @@
 
 The solution couples a lightweight **Google Chrome Extension (Manifest V3)** with a high-performance **Python FastAPI Backend**, **DLP Detection Engine**, and a **Fernet-encrypted (AES-128-CBC + HMAC-SHA256) SQLite Audit Store & Incident Dashboard**.
 
-### At a glance (v0.14.1)
+### At a glance (v0.15.0)
 
 | | |
 |---|---|
 | Detected types | 6: TCKN, payment card, TR IBAN, API key (7 providers), JWT, PEM private key |
-| Blind holdout v2 (107 prompts) | precision **0.973**, recall **1.000**, F1 **0.986** |
+| Holdout v2 (107 prompts, per secret) | precision **0.975**, recall **0.987**, F1 **0.981** |
 | Internal eval set (154 prompts) | precision 1.000, recall 1.000 |
-| Automated tests | 361 backend (pytest) + 79 extension (Node) |
+| Automated tests | 360 backend (pytest) + 80 extension (Node) |
 | Prompt size limit | 100,000 characters (extension and backend) |
 | Request body limit | 1,000,000 bytes |
 | Extension timeout | 5 s, then fail-closed |
@@ -88,7 +88,7 @@ graph TB
     style DASH fill:#e8f5e9,stroke:#4CAF50
 ```
 
-The extension only calls `/api/analyze` and `/api/log`. `/api/health` and `/api/policies` are not used by the extension, and `/dashboard` is opened by hand in a browser.
+The extension only calls `/api/analyze` and `/api/log`. `/api/health` is not used by the extension, and `/dashboard` is opened by hand in a browser.
 
 ### End-to-End Flow
 
@@ -109,11 +109,11 @@ sequenceDiagram
     
     alt No Violation
         API-->>BG: {blocked: false}
-        BG-->>CS: {action: "ALLOW"}
+        BG-->>CS: {blocked: false}
         CS->>CS: Simulate original submission
     else Violation Detected
         API-->>BG: {blocked: true, violations: [...], redacted_prompt: "..."}
-        BG-->>CS: {action: "BLOCK", violations, redacted_prompt}
+        BG-->>CS: {blocked: true, violations, redacted_prompt}
         CS->>CS: Show Security Warning Modal
         
         alt Redact & Send
@@ -133,8 +133,8 @@ sequenceDiagram
             CS->>CS: Close modal, send nothing
         end
     else Backend offline, timeout, 5xx, 413/422
-        BG-->>CS: {action: "BLOCK", reason}
-        CS->>CS: Fail-closed notice, only a "Kapat" button
+        BG-->>CS: {blocked: true, reason}
+        CS->>CS: Fail-closed notice, only a "Kapat" button (closing it logs nothing)
     end
 ```
 
@@ -314,7 +314,7 @@ promptsafe/
      ```bash
      curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
      ```
-   - Expected response: `{"status":"ok","version":"0.14.1"}`
+   - Expected response: `{"status":"ok","version":"0.15.0"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -329,7 +329,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.14.1`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.15.0`.
 
 ---
 
@@ -462,7 +462,7 @@ Open **[http://localhost:8000/dashboard](http://localhost:8000/dashboard)** in y
   - The current extension logs `REDACTED`, `JUSTIFIED` and `CANCELLED`; it never sends `BLOCKED`, so that counter stays at zero unless something else posts it.
 - **Audit Incident Table**:
   - Shows only the **latest 100 incidents**, newest first. Older incidents stay in the database but are not listed on this page. The counters count all incidents.
-  - Columns: ID, timestamp (UTC), site, violation types, risk score, action, redacted prompt, justification. Search and the action/site filters run in the browser over those 100 rows.
+  - Columns: ID, timestamp (UTC), site, violation types, risk score, action, redacted prompt, justification. Search and the action/site filters run in the browser over those 100 rows; the table shows the first 300 characters of each prompt, so search only sees those (Inspect shows the full text).
   - `GET /api/incidents?limit=&offset=` (max 500 per call) returns older records as JSON, but it needs the `X-PromptSafe-Client` header.
 - **Forensic Modal & On-The-Fly Decryption**:
   - The **Inspect** button on a row opens the forensic modal with the redacted prompt, the business justification and the raw incident JSON. Fields are decrypted when read.
@@ -478,18 +478,25 @@ Detected types: **TCKN** (mod-10/11 checksum), **payment cards** (Luhn + brand p
 **TR IBAN** (mod-97), **API keys** (AWS, OpenAI, Anthropic, GitHub, Google, Slack, Stripe), **JWT**, **PEM private keys**.
 Text is normalized first (NFKC, full-width and other Unicode digits, zero-width characters removed) and masks are applied to the original text.
 
-Two fully synthetic, labeled datasets are used. Each prompt lists the categories it really contains; `eval/run_eval.py`
-compares that set with what the analyzer reports and computes precision / recall per category.
+Two fully synthetic, labeled datasets are used. Each prompt lists the secrets it really contains, one entry per secret
+(a type listed twice means two secrets of that type); `eval/run_eval.py` counts what the analyzer reports per type and
+computes precision / recall per category. Until v0.14.1 each type counted once per row, so a missed second secret of the
+same type was invisible.
 
 - `eval/dataset.jsonl` (154 prompts: positives, hard negatives such as phone / order / invoice numbers, evasion attempts). Written by the same developer as the analyzer, so it is a regression set, not an unbiased score.
 - `eval/holdout.jsonl` (94 prompts, holdout v1) was written by a separate tester **without access to the analyzer or the first dataset** and frozen afterwards. Some of its rows were seen during code review, so it is **no longer fully blind**.
 - `eval/holdout_v2.jsonl` (107 prompts, blind holdout v2) was written in the v0.14.0 cycle by a QA engineer who did not read the analyzer, `eval/` or the backend tests. It is frozen and the analyzer is not tuned against it. **This is the number to quote.** Baseline details: [eval/HOLDOUT_V2_RESULTS.md](eval/HOLDOUT_V2_RESULTS.md).
 
-| Overall (micro) | v0.9.1 | v0.13.1 | v0.14.0 |
-|---|---|---|---|
-| **Holdout v2** precision / recall / F1 | – | 0.959 / 0.972 / 0.966 | **0.973 / 1.000 / 0.986** |
-| Holdout v1 precision / recall | 0.875 / 0.444 | 0.968 / 0.968 | 0.955 / 1.000 |
-| Internal set precision / recall | 0.788 / 0.414 | 1.000 / 1.000 | 1.000 / 1.000 |
+| Overall (micro) | v0.9.1 | v0.13.1 | v0.14.0 | v0.15.0 (per secret) |
+|---|---|---|---|---|
+| **Holdout v2** precision / recall / F1 | – | 0.959 / 0.972 / 0.966 | 0.973 / 1.000 / 0.986 | **0.975 / 0.987 / 0.981** |
+| Holdout v1 precision / recall | 0.875 / 0.444 | 0.968 / 0.968 | 0.955 / 1.000 | 0.962 / 1.000 |
+| Internal set precision / recall | 0.788 / 0.414 | 1.000 / 1.000 | 1.000 / 1.000 | 1.000 / 1.000 |
+
+v0.15.0 has the same detection code as v0.14.0; only the counting changed. Per-secret counting found one miss the old
+counting hid: in holdout v2 row `v2-006` the second of two glued API keys is not found. It is documented, not fixed by
+tuning against the row. During the 2026-12-04 audit the 15 holdout rows with several secrets of one type (8 in v1, 7 in v2)
+were read to label their counts, so those rows of holdout v2 are no longer blind either.
 
 Honest reading of the v0.14.0 numbers:
 - Holdout v2: the two v0.13.1 misses (a TCKN and an IBAN) are now found, and one card false positive is gone. The two remaining
@@ -508,17 +515,17 @@ python eval/run_eval.py --dataset eval/holdout.jsonl         # holdout v1
 python eval/run_eval.py --dataset eval/holdout_v2.jsonl      # blind holdout v2
 ```
 
-Per category, v0.14.0 (v0.14.1 has the same detection code):
+Per category, v0.15.0 (per secret):
 
 | Category | Internal set (TP / FP / FN) | Holdout v2 (TP / FP / FN) | Holdout v2 precision / recall |
 |---|---|---|---|
 | TCKN | 27 / 0 / 0 | 14 / 0 / 0 | 1.000 / 1.000 |
-| CREDIT_CARD | 35 / 0 / 0 | 21 / 0 / 0 | 1.000 / 1.000 |
-| IBAN | 7 / 0 / 0 | 10 / 0 / 0 | 1.000 / 1.000 |
-| API_KEY | 21 / 0 / 0 | 18 / 2 / 0 | 0.900 / 1.000 |
+| CREDIT_CARD | 35 / 0 / 0 | 23 / 0 / 0 | 1.000 / 1.000 |
+| IBAN | 7 / 0 / 0 | 12 / 0 / 0 | 1.000 / 1.000 |
+| API_KEY | 21 / 0 / 0 | 20 / 2 / 1 | 0.909 / 0.952 |
 | JWT | 3 / 0 / 0 | 5 / 0 / 0 | 1.000 / 1.000 |
 | PRIVATE_KEY | 6 / 0 / 0 | 4 / 0 / 0 | 1.000 / 1.000 |
-| **Total** | **99 / 0 / 0** | **72 / 2 / 0** | **0.973 / 1.000** |
+| **Total** | **99 / 0 / 0** | **78 / 2 / 1** | **0.975 / 0.987** |
 
 Holdout v2 by row type: 37 positive, 26 evasion, 44 negative rows; 2 of the 44 negative rows (4.5%) get a false finding.
 
@@ -530,7 +537,7 @@ CI fails if internal precision/recall drop below 0.97 or either holdout below 0.
 
 The project includes test suites spanning unit tests, integration tests, adversarial stress tests, and browser DOM simulation tests.
 
-Test counts at v0.14.0 (they change between releases; run the suites for current numbers):
+Test counts at v0.15.0 (they change between releases; run the suites for current numbers):
 
 | Suite | File | Tests |
 |---|---|---|
@@ -539,14 +546,14 @@ Test counts at v0.14.0 (they change between releases; run the suites for current
 | | `test_api_security.py` | 41 |
 | | `test_analyzer.py` | 14 |
 | | `test_adversarial.py` | 14 |
-| | `test_backend.py` | 12 |
+| | `test_backend.py` | 11 |
 | | `test_log_remask.py` | 7 |
 | | `test_key_format.py` | 3 |
-| | **Backend total** | **361** |
-| Extension (Node) | `content.test.js` | 53 |
+| | **Backend total** | **360** |
+| Extension (Node) | `content.test.js` | 54 |
 | | `edge-cases.test.js` (service worker) | 19 |
 | | `adversarial.test.js` | 7 |
-| | **Extension total** | **79** |
+| | **Extension total** | **80** |
 
 Compared with v0.13.1: 210 backend tests and 64 extension tests.
 

@@ -8,7 +8,6 @@ const API_BASE_URL = 'http://127.0.0.1:8000';
 const TIMEOUT_MS = 5000;
 
 const FAIL_CLOSED = {
-  action: 'BLOCK',
   blocked: true,
   reason: 'SERVICE_UNAVAILABLE',
   risk_score: 1.0,
@@ -21,7 +20,6 @@ const FAIL_CLOSED = {
 
 // The backend answered but refused the prompt (too large / invalid): not an outage.
 const REJECTED = {
-  action: 'BLOCK',
   blocked: true,
   reason: 'REJECTED',
   risk_score: 1.0,
@@ -59,7 +57,6 @@ async function checkPrompt(request, sender) {
       success: true,
       data: {
         // Fail closed: anything other than an explicit `blocked: false` counts as blocked.
-        action: data.blocked !== false ? 'BLOCK' : 'ALLOW',
         blocked: data.blocked !== false,
         risk_score: data.risk_score,
         violations: data.violations || [],

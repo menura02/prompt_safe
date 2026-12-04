@@ -91,14 +91,7 @@ def encrypt_text(plaintext: Optional[str], key_path: Optional[Union[str, Path]] 
     if plaintext == "":
         return ""
 
-    try:
-        fernet = get_fernet(key_path)
-        data_bytes = str(plaintext).encode("utf-8")
-        encrypted_bytes = fernet.encrypt(data_bytes)
-        return encrypted_bytes.decode("utf-8")
-    except Exception as e:
-        logger.error(f"Encryption error: {e}", exc_info=True)
-        raise
+    return get_fernet(key_path).encrypt(plaintext.encode("utf-8")).decode("utf-8")
 
 
 def decrypt_text(encrypted: Optional[str], key_path: Optional[Union[str, Path]] = None) -> Optional[str]:

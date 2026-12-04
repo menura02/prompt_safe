@@ -305,10 +305,8 @@ def test_iban_wins_over_inner_digit_matches():
 
 
 # ------------------------------------------------------------------ contract + dataset regression
-def test_contract_shape_and_site_is_ignored():
-    a = analyze_prompt(f"TCKN {TCKN}", "chat.openai.com")
-    b = analyze_prompt(f"TCKN {TCKN}")
-    assert a == b
+def test_contract_shape():
+    a = analyze_prompt(f"TCKN {TCKN}")
     assert set(a) == {"blocked", "risk_score", "violations", "redacted_prompt"}
     assert set(a["violations"][0]) == {"type", "value_masked", "confidence", "context_keywords"}
     assert analyze_prompt("") == {"blocked": False, "risk_score": 0.0, "violations": [], "redacted_prompt": None}

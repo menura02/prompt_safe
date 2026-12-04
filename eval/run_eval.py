@@ -1,13 +1,14 @@
 """Detection quality report: runs backend/analyzer.py over eval/dataset.jsonl.
 
-Per row, the set of detected `type` values is compared with the `expected` set.
+Per row, the detected `type` values are counted and compared with the `expected` list. A type listed twice
+means two secrets of that type, so a missed second secret counts as a false negative.
   python eval/run_eval.py [--out eval/RESULTS.md] [--min-recall 0.9 --min-precision 0.9]
 Exit code 1 if the overall (micro) recall or precision is below the given threshold.
 """
 import argparse
 import json
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -45,19 +46,18 @@ def main():
             continue
         row = json.loads(line)
         n += 1
-        got = {v["type"] for v in analyze_prompt(row["text"])["violations"]}
-        want = set(row["expected"])
+        got = Counter(v["type"] for v in analyze_prompt(row["text"])["violations"])
+        want = Counter(row["expected"])
         tag = by_tag[row["tag"]]
         tag["rows"] += 1
         tag["fp_rows"] += bool(got - want)
         for t in got | want:
-            key = "tp" if t in got and t in want else "fp" if t in got else "fn"
-            by_type[t][key] += 1
-            tag[key] += 1
-            if key == "fn":
-                misses.append(f"{row['id']}({t})")
-            elif key == "fp":
-                extras.append(f"{row['id']}({t})")
+            tp = min(got[t], want[t])
+            for key, k in (("tp", tp), ("fp", got[t] - tp), ("fn", want[t] - tp)):
+                by_type[t][key] += k
+                tag[key] += k
+            misses += [f"{row['id']}({t})"] * (want[t] - tp)
+            extras += [f"{row['id']}({t})"] * (got[t] - tp)
 
     total = counts()
     for c in by_type.values():

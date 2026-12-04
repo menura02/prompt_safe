@@ -83,21 +83,19 @@ def init_db(db_path: Optional[Union[str, Path]] = None) -> None:
 
 def log_incident(
     site: str,
-    violations: Union[List[Dict[str, Any]], str, None],
+    violations: List[Dict[str, Any]],
     risk_score: float,
     action: str,
     justification: Optional[str] = None,
     redacted_prompt: Optional[str] = None,
-    timestamp: Optional[str] = None,
     db_path: Optional[Union[str, Path]] = None
 ) -> int:
     """
     Encrypt sensitive fields and record a new incident in the audit store.
-    The raw prompt (and any hash of it) is never stored.
+    The raw prompt (and any hash of it) is never stored; the timestamp is always the server's (UTC).
     Returns the generated integer incident ID.
     """
-    if timestamp is None or not str(timestamp).strip():
-        timestamp = datetime.now(timezone.utc).isoformat()
+    timestamp = datetime.now(timezone.utc).isoformat()
 
     action_clean = action.upper().strip() if action else "BLOCKED"
 
@@ -105,13 +103,7 @@ def log_incident(
     enc_redacted = encrypt_text(redacted_prompt) if redacted_prompt is not None else None
     enc_justification = encrypt_text(justification) if justification is not None else None
 
-    # Violations JSON serialization
-    if isinstance(violations, (list, dict)):
-        violations_str = json.dumps(violations, ensure_ascii=False)
-    elif violations is None:
-        violations_str = "[]"
-    else:
-        violations_str = str(violations)
+    violations_str = json.dumps(violations, ensure_ascii=False)
 
     conn = get_connection(db_path)
     try:
