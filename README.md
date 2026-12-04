@@ -1,4 +1,4 @@
-# 🛡️ PromptSafe (Shadow AI DLP PoC v0.14.1)
+# 🛡️ PromptSafe (Shadow AI DLP PoC v0.15.0)
 
 [![CI](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml/badge.svg)](https://github.com/menura02/prompt_safe/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
@@ -11,14 +11,14 @@
 
 The solution couples a lightweight **Google Chrome Extension (Manifest V3)** with a high-performance **Python FastAPI Backend**, **DLP Detection Engine**, and a **Fernet-encrypted (AES-128-CBC + HMAC-SHA256) SQLite Audit Store & Incident Dashboard**.
 
-### At a glance (v0.14.1)
+### At a glance (v0.15.0)
 
 | | |
 |---|---|
 | Detected types | 6: TCKN, payment card, TR IBAN, API key (7 providers), JWT, PEM private key |
 | Blind holdout v2 (107 prompts) | precision **0.973**, recall **1.000**, F1 **0.986** |
 | Internal eval set (154 prompts) | precision 1.000, recall 1.000 |
-| Automated tests | 361 backend (pytest) + 79 extension (Node) |
+| Automated tests | 359 backend (pytest) + 80 extension (Node) |
 | Prompt size limit | 100,000 characters (extension and backend) |
 | Request body limit | 1,000,000 bytes |
 | Extension timeout | 5 s, then fail-closed |
@@ -133,8 +133,8 @@ sequenceDiagram
             CS->>CS: Close modal, send nothing
         end
     else Backend offline, timeout, 5xx, 413/422
-        BG-->>CS: {action: "BLOCK", reason}
-        CS->>CS: Fail-closed notice, only a "Kapat" button
+        BG-->>CS: {blocked: true, reason}
+        CS->>CS: Fail-closed notice, only a "Kapat" button (closing it logs nothing)
     end
 ```
 
@@ -314,7 +314,7 @@ promptsafe/
      ```bash
      curl -H "X-PromptSafe-Client: extension" http://127.0.0.1:8000/api/health
      ```
-   - Expected response: `{"status":"ok","version":"0.14.1"}`
+   - Expected response: `{"status":"ok","version":"0.15.0"}`
    - Open [http://localhost:8000/dashboard](http://localhost:8000/dashboard) to view the Incident Console.
 
 ---
@@ -329,7 +329,7 @@ promptsafe/
 3. In the top-right corner of the Extensions page, toggle **"Developer mode" (Geliştirici modu)** to **ON**.
 4. Click the **"Load unpacked" (Paketlenmemiş öğe yükle)** button in the top-left corner.
 5. In the folder picker dialog, select the `extension/` directory from the project root.
-6. You will see **"PromptSafe"** appear in your active extensions list with version `0.14.1`.
+6. You will see **"PromptSafe"** appear in your active extensions list with version `0.15.0`.
 
 ---
 
@@ -508,7 +508,7 @@ python eval/run_eval.py --dataset eval/holdout.jsonl         # holdout v1
 python eval/run_eval.py --dataset eval/holdout_v2.jsonl      # blind holdout v2
 ```
 
-Per category, v0.14.0 (v0.14.1 has the same detection code):
+Per category, v0.14.0 (v0.14.1 and v0.15.0 have the same detection code):
 
 | Category | Internal set (TP / FP / FN) | Holdout v2 (TP / FP / FN) | Holdout v2 precision / recall |
 |---|---|---|---|
@@ -530,23 +530,23 @@ CI fails if internal precision/recall drop below 0.97 or either holdout below 0.
 
 The project includes test suites spanning unit tests, integration tests, adversarial stress tests, and browser DOM simulation tests.
 
-Test counts at v0.14.0 (they change between releases; run the suites for current numbers):
+Test counts at v0.15.0 (they change between releases; run the suites for current numbers):
 
 | Suite | File | Tests |
 |---|---|---|
 | Backend (pytest) | `test_detection.py` | 161 |
 | | `test_redaction.py` | 109 |
-| | `test_api_security.py` | 41 |
+| | `test_api_security.py` | 40 |
 | | `test_analyzer.py` | 14 |
 | | `test_adversarial.py` | 14 |
-| | `test_backend.py` | 12 |
+| | `test_backend.py` | 11 |
 | | `test_log_remask.py` | 7 |
 | | `test_key_format.py` | 3 |
-| | **Backend total** | **361** |
-| Extension (Node) | `content.test.js` | 53 |
+| | **Backend total** | **359** |
+| Extension (Node) | `content.test.js` | 54 |
 | | `edge-cases.test.js` (service worker) | 19 |
 | | `adversarial.test.js` | 7 |
-| | **Extension total** | **79** |
+| | **Extension total** | **80** |
 
 Compared with v0.13.1: 210 backend tests and 64 extension tests.
 

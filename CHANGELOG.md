@@ -4,6 +4,20 @@ All notable changes to PromptSafe are documented here. The project follows
 [Semantic Versioning](https://semver.org/). It is a proof of concept and stays
 on 0.x: minor bumps may contain breaking changes.
 
+## [0.15.0]
+
+Audit fixes (see `docs/AUDIT_2026-12-04.md`). Detection results are the same as 0.14.1.
+
+### Removed
+- **Breaking:** `GET /api/policies`. Nothing called it, and its hand-written rule list repeated `analyzer.py`.
+- The `action: "BLOCK" | "ALLOW"` field of the service worker's `CHECK_PROMPT` answer; the content script only reads `blocked`.
+- Unused parameters: `analyze_prompt(site=)`, `log_incident(timestamp=)` and its string/None `violations` form.
+
+### Fixed
+- Closing a fail-closed notice (backend offline, unknown editor, prompt too long, rejected) no longer logs a
+  `CANCELLED` incident with no violations and risk 1.0.
+- `/dashboard` sends `Cache-Control: no-store`, so the browser does not keep decrypted incidents in its disk cache.
+
 ## [0.14.1]
 
 Documentation release. Detection and API behaviour are the same as 0.14.0.
